@@ -43,7 +43,7 @@ import { sha256Hex } from './lib/crypto.ts';
 import type { Logger } from './lib/logger.ts';
 import type { InvestPort } from './market/invest.ts';
 import { OnboardingService } from './onboarding.ts';
-import { passportRoutes } from './passport/routes.ts';
+import { loadRegistry, passportRoutes } from './passport/routes.ts';
 import type { ChainPort } from './ports/chain.ts';
 import type { MessagingPort } from './ports/messaging.ts';
 import { ApprovalsRepo } from './repo/approvals.ts';
@@ -63,6 +63,7 @@ import {
 import { LedgerRepo } from './repo/ledger.ts';
 import { UsersRepo } from './repo/users.ts';
 import { defaultJobs, Scheduler } from './scheduler.ts';
+import { readPayeeBadge } from './x402/plan.ts';
 
 export type EngineDeps = {
   db: Db;
@@ -82,6 +83,11 @@ export type EngineDeps = {
    * not configured; never reachable from a model-callable tool.
    */
   x402Pay?: import('./x402/payer.ts').PayAgent;
+  /**
+   * The most CCD one payment may move, atomic. The same ceiling the payer child
+   * enforces, so a plan over it is refused before anything spawns.
+   */
+  x402PayCeilingAtomic?: string;
   /** Path to config/concordium-agents.json. Defaults to the repo copy. */
   concordiumConfigPath?: string;
   /** Directory holding agents/<slug>/agent-card.json. Defaults to the repo copy. */
@@ -331,6 +337,13 @@ export function createEngine(d: EngineDeps) {
     timeZone,
     now,
   });
+  // One registry read for the passports, the badge cards and the pay gate: all
+  // three read the same pinned agent cards, and the parse is cached per mtime.
+  const passportDeps = {
+    configPath: d.concordiumConfigPath ?? join(repoRoot, 'config/concordium-agents.json'),
+    agentsDir: d.agentsDir ?? join(repoRoot, 'agents'),
+    log: d.log,
+  };
   const cardActions = new CardActions({
     cards: repos.cards,
     sender: cardSender,
@@ -338,6 +351,11 @@ export function createEngine(d: EngineDeps) {
     reminders: repos.reminders,
     bots: repos.bots,
     ...(d.x402Pay ? { payAgent: d.x402Pay } : {}),
+    // The press re-reads the payee's badge here, through the same registry the
+    // badge cards use. No client means no badge, which means no payment.
+    payeeBadge: (account) =>
+      readPayeeBadge(d.concordium, account, loadRegistry(passportDeps)?.agents ?? [], now),
+    ...(d.x402PayCeilingAtomic ? { payCeilingAtomic: d.x402PayCeilingAtomic } : {}),
     // Pay on a found bill becomes the same pay_bill approval Face ID knows how to sign.
     payBill: async ({ userId, billId, space, card }) => {
       const p = await bills.paymentPlan(userId, billId);
@@ -550,13 +568,6 @@ export function createEngine(d: EngineDeps) {
     const label = APP_LABELS[c.req.query('app') ?? ''] ?? 'Your app';
     return c.html(CONNECTED_HTML.replaceAll('{{app}}', label));
   });
-  // One registry read for the passports and the badge cards: both hash the same
-  // pinned agent cards, and the parse is cached per config mtime.
-  const passportDeps = {
-    configPath: d.concordiumConfigPath ?? join(repoRoot, 'config/concordium-agents.json'),
-    agentsDir: d.agentsDir ?? join(repoRoot, 'agents'),
-    log: d.log,
-  };
   // Public passports for the registered crew. Read-only, no user data.
   if (d.passport !== false) {
     const passport = passportRoutes(passportDeps);

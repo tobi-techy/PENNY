@@ -10,6 +10,14 @@ import type { Logger } from '../lib/logger.ts';
 import type { BotsRepo } from '../repo/bots.ts';
 import type { CardRow, CardsRepo, RemindersRepo } from '../repo/cards.ts';
 import type { PayAgent } from '../x402/payer.ts';
+import {
+  BADGE_STATUS,
+  badgeGateLine,
+  checkedAtLine,
+  evaluatePayAgent,
+  PayAgentPlan,
+  type PayeeBadge,
+} from '../x402/plan.ts';
 import { needsApproval } from './policy.ts';
 import { type CardSender, toCardDto } from './sender.ts';
 
@@ -60,6 +68,14 @@ export class CardActions {
        * only caller is the approve press below.
        */
       payAgent?: PayAgent;
+      /**
+       * Read the payee's registry badge now. Wired to the same registry the badge
+       * cards read; without a client the answer is "unavailable", which pays
+       * nothing.
+       */
+      payeeBadge?: (account: string) => Promise<PayeeBadge>;
+      /** The most CCD this build will send in one payment, atomic. */
+      payCeilingAtomic?: string;
       /** Mark a saved bill not mine, without touching money. */
       dismissBill?: (userId: string, billId: string) => Promise<{ ok: boolean; error?: string }>;
       now: () => Date;
@@ -93,8 +109,7 @@ export class CardActions {
       throw new ApprovalError(409, 'use_face_id', 'approve with Face ID');
     }
     if (button.action === 'pay') {
-      const x402Url = typeof payload.x402Url === 'string' ? payload.x402Url : null;
-      if (x402Url) return this.payQuoted(row, x402Url, payload);
+      if (payload.x402Plan !== undefined) return this.payQuoted(row, payload.x402Plan);
       const billId = typeof payload.billId === 'string' ? payload.billId : null;
       if (!billId || !row.space || !this.d.payBill) {
         throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
@@ -240,40 +255,82 @@ export class CardActions {
    * That is the known gap this press ships with, not a claim that it is approved
    * — the typed approval rail that puts it behind Face ID belongs in
    * packages/shared and the client, and the card names the exact atomic amount
-   * and payee so the person sees what the press spends. The payer caps the child
-   * at the card's amount, refuses a press while the person is frozen, and reports
-   * a settlement only from the receipt the payer handed back.
+   * and payee so the person sees what the press spends. What stands in for
+   * approval here is the plan: it names the payee, the amount, the badge behind
+   * it and an expiry, the payee's badge is read again from the registry before
+   * the payer is started, and a badge that is not valid now stops the payment
+   * with the state and the read time on the card. The payer caps the child at
+   * the card's amount and reports a settlement only from the receipt it handed
+   * back.
    */
-  private async payQuoted(
-    row: CardRow,
-    url: string,
-    payload: Record<string, unknown>,
-  ): Promise<PressResult> {
+  private async payQuoted(row: CardRow, plan: unknown): Promise<PressResult> {
     const payAgent = this.d.payAgent;
     if (!payAgent)
       throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
-    const quote = (payload.x402Quote ?? {}) as Record<string, unknown>;
-    const amountAtomic = typeof quote.amountAtomic === 'string' ? quote.amountAtomic : '';
-    // The card's own amount is the authorisation: no amount, a zero, or anything
-    // that is not whole atomic units is not something a person approved.
-    if (!/^\d+$/.test(amountAtomic) || BigInt(amountAtomic) <= 0n) {
-      throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
-    }
+    const parsed = PayAgentPlan.safeParse(plan);
+    if (!parsed.success) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
+    const paying = parsed.data;
     // Freeze takes power away from everything that moves money, the plain card
     // press included: it is checked here and again by the approval endpoints.
     if (await this.d.approvals.isFrozen(row.userId)) {
       throw new ApprovalError(423, 'frozen', FROZEN_TEXT);
     }
-    const payTo = typeof quote.payTo === 'string' && quote.payTo ? quote.payTo : undefined;
+    // The registry, read now: not the badge this card was drawn with. No client
+    // means no badge, and no badge means no payment.
+    const badge: PayeeBadge = this.d.payeeBadge
+      ? await this.d.payeeBadge(paying.payee)
+      : {
+          payee: paying.payee,
+          state: 'unavailable',
+          agent: null,
+          validCount: 0,
+          total: 0,
+          checkedAt: this.d.now(),
+        };
+    const verdict = evaluatePayAgent({
+      plan: paying,
+      badge,
+      now: this.d.now(),
+      ...(this.d.payCeilingAtomic !== undefined ? { ceilingAtomic: this.d.payCeilingAtomic } : {}),
+    });
+    if (verdict.decision === 'block') {
+      // Nothing was claimed and nothing was spawned: the card keeps its record
+      // of what was asked, and the person is told which badge was read and when.
+      const why = verdict.reasons.join(' ');
+      const refused = await this.d.sender.update(
+        row.id,
+        {
+          state: 'failed',
+          title: "Couldn't pay that agent",
+          lines: [
+            { label: 'Why', value: why.slice(0, 240) },
+            ...(badge.agent
+              ? [
+                  {
+                    label: 'Agent',
+                    value: `${badge.agent.name} · ${badge.agent.badge}`,
+                  } satisfies CardLine,
+                ]
+              : []),
+            { label: 'Badge', value: BADGE_STATUS[badge.state] },
+            { label: 'Checked', value: checkedAtLine(badge.checkedAt) },
+            { label: 'Paid', value: 'nothing' },
+          ],
+          buttons: [],
+        },
+        { subcaption: why.slice(0, 120) },
+      );
+      return { card: refused ?? toCardDto(row) };
+    }
     // One press pays once: a second tap while this one is in flight moves nothing.
     if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
       throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
     }
     const r = await payAgent({
       userId: row.userId,
-      url,
-      amountAtomic,
-      ...(payTo ? { payTo } : {}),
+      url: paying.url,
+      amountAtomic: paying.amountAtomic,
+      payTo: paying.payee,
     });
     if (r.status !== 'settled') {
       const why = r.reason.slice(0, 120);
@@ -302,6 +359,7 @@ export class CardActions {
     const lines: CardLine[] = [
       { label: 'Paid', value: `${r.price} CCD`.slice(0, 120) },
       { label: 'Settlement', value: r.txHash.slice(0, 120) },
+      { label: 'Badge', value: badgeGateLine(badge.checkedAt) },
       ...(receipt ? [{ label: 'Receipt', value: receipt.slice(0, 120) } satisfies CardLine] : []),
     ];
     const buttons: CardButton[] = receipt

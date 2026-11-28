@@ -246,7 +246,7 @@ const engine = createEngine({
   market,
   ...(concordium ? { concordium } : {}),
   ...(x402 ? { x402 } : {}),
-  ...(x402MaxAtomic ? { x402Pay } : {}),
+  ...(x402MaxAtomic ? { x402Pay, x402PayCeilingAtomic: x402MaxAtomic } : {}),
   ...(invest ? { invest } : {}),
   relayerMaxDepositYocto,
   registry: createRegistry(),

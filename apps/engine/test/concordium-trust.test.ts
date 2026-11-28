@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ConcordiumClient } from '@penny/concordium';
 import type { ServiceQuote } from '../src/brain/x402.ts';
@@ -9,6 +9,7 @@ import { sha256Hex } from '../src/lib/crypto.ts';
 import { createLogger } from '../src/lib/logger.ts';
 import type { PassportDeps } from '../src/passport/routes.ts';
 import type { PayAgent, PayOutcome } from '../src/x402/payer.ts';
+import { evaluatePayAgent, PAY_PLAN_TTL_MS, PayAgentPlan } from '../src/x402/plan.ts';
 import {
   enrolledUser,
   idemKey,
@@ -80,21 +81,49 @@ function fakeClient(opts: { verdict?: BadgeVerdict; throws?: boolean } = {}) {
     },
     async verifyOwner(account: string) {
       if (opts.throws) throw new Error('registry unreachable');
+      const verdict = opts.verdict ?? 'verified';
+      const ok = verdict === 'verified';
+      const mine = { ...(record(PENNY_BADGE) as object), badgeValid: ok };
       return {
-        verdict: opts.verdict ?? 'verified',
+        verdict,
         badge: '',
         network: 'testnet',
         checkedAt: '2026-11-28T00:00:00.000Z',
         check: record(PENNY_BADGE),
         account,
-        agents: [record(PENNY_BADGE), record('JyP9WeDVZoYEmqQfdWWtd')],
-        validCount: 2,
-        invalidCount: 0,
+        agents: ok ? [mine, record('JyP9WeDVZoYEmqQfdWWtd')] : [mine],
+        validCount: ok ? 2 : 0,
+        invalidCount: ok ? 0 : 1,
       };
     },
   } as unknown as ConcordiumClient;
   return { client, checked };
 }
+
+/** What the payee's account looks like in the registry, at any moment. */
+let liveVerdict: BadgeVerdict = 'verified';
+
+/**
+ * The engine's own registry client. The press asks this one, separately from
+ * whatever client drew the card, which is what lets a test take a badge away
+ * between the two.
+ */
+const engineClient = {
+  async verifyOwner(account: string) {
+    const valid = liveVerdict === 'verified';
+    return {
+      verdict: liveVerdict,
+      badge: '',
+      network: 'testnet',
+      checkedAt: new Date().toISOString(),
+      check: record(PENNY_BADGE),
+      account,
+      agents: [{ ...(record(PENNY_BADGE) as object), badgeValid: valid }],
+      validCount: valid ? 1 : 0,
+      invalidCount: valid ? 0 : 1,
+    };
+  },
+} as unknown as ConcordiumClient;
 
 let t: TestEngine;
 let u: Awaited<ReturnType<typeof enrolledUser>>;
@@ -138,13 +167,22 @@ function surface(
           },
         }),
     log: createLogger('silent'),
+    now: () => new Date('2026-11-05T19:00:00Z'),
   });
 }
 
 beforeAll(async () => {
   const chat = scriptedModel([{ text: 'the model should not be here' }]);
   chatCalls = chat.calls;
-  t = await makeEngine({ chat, extra: { sleep: async () => {}, x402Pay: payAgent } });
+  t = await makeEngine({
+    chat,
+    extra: {
+      sleep: async () => {},
+      x402Pay: payAgent,
+      concordium: engineClient,
+      x402PayCeilingAtomic: '1000000',
+    },
+  });
   u = await enrolledUser(t);
 }, 120_000);
 
@@ -179,6 +217,21 @@ function copyOf(row: Awaited<ReturnType<typeof cardOf>>): string {
     ...row.lines.map((l) => `${l.label}: ${l.value}`),
     row.statusLine ?? '',
   ].join(' | ');
+}
+
+/** A pay plan as the quote card carries one, with any field overridden. */
+function plan(over: Record<string, unknown> = {}) {
+  return {
+    kind: 'pay_agent',
+    url: SERVICE,
+    payee: OWNER,
+    amountAtomic: '250000',
+    asset: 'CCD',
+    network: 'concordium-testnet',
+    badge: { agent: 'Penny', badge: PENNY_BADGE, checkedAt: '2026-11-05T19:00:00.000Z' },
+    expiresAt: new Date(new Date('2026-11-05T19:00:00Z').getTime() + PAY_PLAN_TTL_MS).toISOString(),
+    ...over,
+  };
 }
 
 function inboundDeps(trust: TrustSurface) {
@@ -373,6 +426,10 @@ describe('a badge check answers with what the registry says', () => {
 });
 
 describe('the quote card: the press is what pays', () => {
+  beforeEach(() => {
+    liveVerdict = 'verified';
+  });
+
   test('reading a price spends nothing', async () => {
     paid = [];
     const reply = await surface().answer(u.userId, u.space, { kind: 'quote' });
@@ -380,13 +437,20 @@ describe('the quote card: the press is what pays', () => {
     expect(paid).toEqual([]);
     const row = await cardOf(lastToken());
     expect(row.state).toBe('ready');
+    // The card carries a plan, not a URL: what it pays, to whom, under which
+    // badge, and until when.
     expect(row.payload).toEqual({
-      x402Url: SERVICE,
-      x402Quote: {
+      x402Plan: {
+        kind: 'pay_agent',
+        url: SERVICE,
+        payee: OWNER,
         amountAtomic: '250000',
         asset: 'CCD',
-        payTo: OWNER,
         network: 'concordium-testnet',
+        badge: { agent: 'Penny', badge: PENNY_BADGE, checkedAt: '2026-11-05T19:00:00.000Z' },
+        expiresAt: new Date(
+          new Date('2026-11-05T19:00:00Z').getTime() + PAY_PLAN_TTL_MS,
+        ).toISOString(),
       },
     });
     expect(row.buttons).toContainEqual({
@@ -503,6 +567,89 @@ describe('the quote card: the press is what pays', () => {
     expect(paid).toEqual([]);
   });
 
+  test('a badge that stopped being valid before the press stops the payment', async () => {
+    paid = [];
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    // The card was drawn with a live badge. The registry has moved since.
+    liveVerdict = 'revoked';
+
+    const res = await press(token, 'pay_agent');
+    expect(res.status).toBe(200);
+    expect(paid).toEqual([]);
+
+    const row = await cardOf(token);
+    expect(row.state).toBe('failed');
+    expect(copyOf(row)).toContain("Couldn't pay that agent");
+    expect(copyOf(row)).toContain('revoked');
+    expect(row.lines).toContainEqual({ label: 'Paid', value: 'nothing' });
+    expect(row.buttons).toEqual([]);
+    expect(row.receiptUrl).toBeNull();
+    // The reason the card carries is the badge, not a payment failure.
+    expect(row.statusLine ?? '').toContain('badge');
+  });
+
+  test('a payee with no valid badge gets no card to press at all', async () => {
+    paid = [];
+    const reply = await surface({ client: fakeClient({ verdict: 'invalid' }).client }).answer(
+      u.userId,
+      u.space,
+      { kind: 'quote' },
+    );
+    expect(reply).toContain("won't pay");
+    const row = await cardOf(lastToken());
+    expect(row.state).toBe('done');
+    expect(row.payload?.x402Plan).toBeUndefined();
+    expect(row.buttons.some((b) => b.id === 'pay_agent')).toBe(false);
+    expect(copyOf(row)).toContain('the registry rejects its badge');
+    expect(paid).toEqual([]);
+  });
+
+  test('a price that went stale cannot be pressed into a payment', async () => {
+    paid = [];
+    await t.engine.services.cards.send({
+      userId: u.userId,
+      space: u.space,
+      agent: 'penny',
+      kind: 'info',
+      type: 'plan',
+      title: 'What guard/review charges',
+      lines: [{ label: 'Price', value: '0.25 CCD' }],
+      buttons: [{ id: 'pay_agent', label: 'Approve and pay', action: 'pay' }],
+      state: 'ready',
+      // A plan whose window closed at the moment it was drawn.
+      payload: { x402Plan: plan({ expiresAt: '2026-11-05T19:00:00.000Z' }) },
+    });
+    const token = lastToken();
+    const res = await press(token, 'pay_agent');
+    expect(res.status).toBe(200);
+    expect(paid).toEqual([]);
+    const row = await cardOf(token);
+    expect(row.state).toBe('failed');
+    expect(copyOf(row)).toContain('too old');
+  });
+
+  test('a card that asks for more than this build will send is refused', async () => {
+    paid = [];
+    await t.engine.services.cards.send({
+      userId: u.userId,
+      space: u.space,
+      agent: 'penny',
+      kind: 'info',
+      type: 'plan',
+      title: 'What guard/review charges',
+      lines: [{ label: 'Price', value: '2 CCD' }],
+      buttons: [{ id: 'pay_agent', label: 'Approve and pay', action: 'pay' }],
+      state: 'ready',
+      payload: { x402Plan: plan({ amountAtomic: '2000000' }) },
+    });
+    const token = lastToken();
+    const res = await press(token, 'pay_agent');
+    expect(res.status).toBe(200);
+    expect(paid).toEqual([]);
+    expect(copyOf(await cardOf(token))).toContain('more CCD than this build will send');
+  });
+
   test('a service that cannot be reached answers without a card to press', async () => {
     const reply = await surface({
       quote: async () => ({ ok: false, status: 0, error: 'connection refused' }) as never,
@@ -594,5 +741,44 @@ describe('a frozen account cannot press the quote card into a payment', () => {
     } finally {
       await t.engine.services.approvals.unfreeze(u.userId);
     }
+  });
+});
+
+describe('a pay plan says exactly what it pays', () => {
+  test('an amount, an account and an expiry are all required', () => {
+    expect(PayAgentPlan.safeParse(plan()).success).toBe(true);
+    for (const bad of [
+      plan({ amountAtomic: '0' }),
+      plan({ amountAtomic: '' }),
+      plan({ payee: 'not-an-account' }),
+      plan({ asset: 'USDC' }),
+      plan({ expiresAt: 'soon' }),
+      plan({ kind: 'pay' }),
+    ]) {
+      expect(PayAgentPlan.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  test('a valid plan is not a payment: the badge read now decides it', () => {
+    const badge = {
+      payee: OWNER,
+      state: 'invalid' as const,
+      agent: null,
+      validCount: 0,
+      total: 1,
+      checkedAt: new Date('2026-11-05T19:00:00Z'),
+    };
+    const at = new Date('2026-11-05T19:05:00Z');
+    const blocked = evaluatePayAgent({ plan: plan(), badge, now: at, ceilingAtomic: '1000000' });
+    expect(blocked.decision).toBe('block');
+    expect(blocked.reasons.join(' ')).toContain('rejects its badge');
+
+    const allowed = evaluatePayAgent({
+      plan: plan(),
+      badge: { ...badge, state: 'valid', validCount: 1 },
+      now: at,
+      ceilingAtomic: '1000000',
+    });
+    expect(allowed).toEqual({ decision: 'allow', reasons: [] });
   });
 });

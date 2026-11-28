@@ -18,6 +18,13 @@ import {
   type RegistryConfig,
 } from '../passport/routes.ts';
 import type { SpaceRef } from '../ports/messaging.ts';
+import {
+  BADGE_WHY,
+  badgeGateLine,
+  checkedAtLine,
+  payAgentPlan,
+  readPayeeBadge,
+} from '../x402/plan.ts';
 import { isAccountAddress, type TrustAsk } from './intents.ts';
 
 export type TrustDeps = {
@@ -31,6 +38,8 @@ export type TrustDeps = {
   /** Absent when X402_QUOTE is off, which is when no price can be read. */
   x402?: { quote: (url: string) => Promise<ServiceQuote>; serviceUrl: string };
   log: Logger;
+  /** Injected for tests; the badge read and the plan's expiry both use it. */
+  now?: () => Date;
 };
 
 const STATUS: Record<BadgeVerdict, string> = {
@@ -256,13 +265,68 @@ export class TrustSurface {
     }
 
     const price = priceLine(q.amountCcd, q.asset);
+    // Who would get the money, checked against the registry before any card
+    // offers to pay it. The press checks again; this only decides what is drawn.
+    const registry = loadRegistry(this.d.passport);
+    const at = this.d.now ? this.d.now() : new Date();
+    const badge = await readPayeeBadge(
+      this.d.concordium,
+      q.payTo,
+      registry?.agents ?? [],
+      () => at,
+    );
+    const plan =
+      badge.state === 'valid'
+        ? payAgentPlan(
+            {
+              url: x.serviceUrl,
+              payee: q.payTo,
+              amountAtomic: q.amountAtomic,
+              network: q.network,
+            },
+            badge,
+            at,
+          )
+        : null;
+    if (!plan) {
+      // Not payable: say which account and what the registry said about it, and
+      // offer no button at all. A pay card is only ever drawn for a live badge.
+      const why = BADGE_WHY[badge.state];
+      await this.d.sender.send({
+        userId,
+        space,
+        agent: 'penny',
+        kind: 'info',
+        type: 'plan',
+        title: `I won't pay ${label}`.slice(0, 80),
+        lines: [
+          { label: 'Price', value: price },
+          { label: 'Account', value: q.payTo },
+          { label: 'Badge', value: badge.agent ? `${badge.agent.name}: ${why}` : why },
+          { label: 'Checked', value: checkedAtLine(badge.checkedAt) },
+        ],
+        buttons: [{ id: 'offer', label: 'See the offer', action: 'open', value: x.serviceUrl }],
+        state: 'done',
+        subcaption: why.slice(0, 120),
+      });
+      return `i won't pay ${label} ${price}: ${why}`;
+    }
     const lines: CardLine[] = [
       { label: 'Price', value: price },
       { label: 'Pay to', value: q.payTo },
+      ...(badge.agent
+        ? [
+            {
+              label: 'Agent badge',
+              value: `${badge.agent.name} · ${badge.agent.badge}`,
+            } satisfies CardLine,
+          ]
+        : []),
       { label: 'Network', value: q.network },
       ...(q.description
         ? [{ label: 'What you get', value: q.description.slice(0, 120) } satisfies CardLine]
         : []),
+      { label: 'Before it pays', value: badgeGateLine(badge.checkedAt) },
     ];
     const buttons: CardButton[] = [
       {
@@ -283,15 +347,7 @@ export class TrustSurface {
       lines,
       buttons,
       state: 'ready',
-      payload: {
-        x402Url: x.serviceUrl,
-        x402Quote: {
-          amountAtomic: q.amountAtomic,
-          asset: q.asset,
-          payTo: q.payTo,
-          network: q.network,
-        },
-      },
+      payload: { x402Plan: plan },
     });
     return `${label} wants ${price}. tap approve on the card and it pays from the testnet account.`;
   }
