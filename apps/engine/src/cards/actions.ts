@@ -1,15 +1,34 @@
-import { type Card, WritePlan } from '@penny/shared';
+import { type Card, type CardButton, type CardLine, WritePlan } from '@penny/shared';
 import {
   AFTER_EXPIRY_BUTTON_MS,
   ApprovalError,
   type ApprovalService,
+  FROZEN_TEXT,
 } from '../approvals/service.ts';
 import { sha256Hex } from '../lib/crypto.ts';
 import type { Logger } from '../lib/logger.ts';
 import type { BotsRepo } from '../repo/bots.ts';
 import type { CardRow, CardsRepo, RemindersRepo } from '../repo/cards.ts';
+import type { PayAgent } from '../x402/payer.ts';
+import {
+  badgeGateLine,
+  checkedAtLine,
+  evaluatePayAgent,
+  PayAgentPlan,
+  type PayeeBadge,
+} from '../x402/plan.ts';
 import { needsApproval } from './policy.ts';
 import { type CardSender, toCardDto } from './sender.ts';
+
+function safeUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? raw : null;
+  } catch {
+    return null;
+  }
+}
 
 export type PressResult = {
   card: Card;
@@ -42,6 +61,20 @@ export class CardActions {
         space: NonNullable<CardRow['space']>;
         card: CardRow;
       }) => Promise<{ decision: string; reasons?: string[] }>;
+      /**
+       * Pay a peer agent the price on a quote card. Wired straight to the x402
+       * payer; it is the only thing that moves CCD without Face ID, and the
+       * only caller is the approve press below.
+       */
+      payAgent?: PayAgent;
+      /**
+       * Read the payee's registry badge now. Wired to the same registry the badge
+       * cards read; without a client the answer is "unavailable", which pays
+       * nothing.
+       */
+      payeeBadge?: (account: string) => Promise<PayeeBadge>;
+      /** The most CCD this build will send in one payment, atomic. */
+      payCeilingAtomic?: string;
       /** Mark a saved bill not mine, without touching money. */
       dismissBill?: (userId: string, billId: string) => Promise<{ ok: boolean; error?: string }>;
       now: () => Date;
@@ -75,6 +108,7 @@ export class CardActions {
       throw new ApprovalError(409, 'use_face_id', 'approve with Face ID');
     }
     if (button.action === 'pay') {
+      if (payload.x402Plan !== undefined) return this.payQuoted(row, payload.x402Plan);
       const billId = typeof payload.billId === 'string' ? payload.billId : null;
       if (!billId || !row.space || !this.d.payBill) {
         throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
@@ -212,6 +246,140 @@ export class CardActions {
       default:
         throw new ApprovalError(400, 'unknown_action', 'unknown button');
     }
+  }
+
+  /**
+   * Pay what a quote card asked for. Nothing here signs with a device key and
+   * Guard is not involved: the card token is the only thing the press presents.
+   * That is the known gap this press ships with, not a claim that it is approved
+   * — the typed approval rail that puts it behind Face ID belongs in
+   * packages/shared and the client, and the card names the exact atomic amount
+   * and payee so the person sees what the press spends. What stands in for
+   * approval here is the plan: it names the payee, the amount, the badge behind
+   * it and an expiry, the payee's badge is read again from the registry before
+   * the payer is started, and a badge that is not valid now stops the payment
+   * with the state and the read time on the card. The payer caps the child at
+   * the card's amount and reports a settlement only from the receipt it handed
+   * back.
+   */
+  private async payQuoted(row: CardRow, plan: unknown): Promise<PressResult> {
+    const payAgent = this.d.payAgent;
+    if (!payAgent)
+      throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
+    const parsed = PayAgentPlan.safeParse(plan);
+    if (!parsed.success) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
+    const paying = parsed.data;
+    // Freeze takes power away from everything that moves money, the plain card
+    // press included: it is checked here and again by the approval endpoints.
+    if (await this.d.approvals.isFrozen(row.userId)) {
+      throw new ApprovalError(423, 'frozen', FROZEN_TEXT);
+    }
+    // The registry, read now: not the badge this card was drawn with. No client
+    // means no badge, and no badge means no payment.
+    const badge: PayeeBadge = this.d.payeeBadge
+      ? await this.d.payeeBadge(paying.payee)
+      : {
+          payee: paying.payee,
+          state: 'unknown',
+          why: 'nothing here can read a Concordium badge',
+          agent: null,
+          badge: null,
+          validCount: 0,
+          total: 0,
+          checkedAt: this.d.now(),
+        };
+    const verdict = evaluatePayAgent({
+      plan: paying,
+      badge,
+      now: this.d.now(),
+      ...(this.d.payCeilingAtomic !== undefined ? { ceilingAtomic: this.d.payCeilingAtomic } : {}),
+    });
+    if (verdict.decision === 'block') {
+      // Nothing was claimed and nothing was spawned: the card keeps its record
+      // of what was asked, and the person is told which badge was read and when.
+      const why = verdict.reasons.join(' ');
+      const refused = await this.d.sender.update(
+        row.id,
+        {
+          state: 'failed',
+          title: "Couldn't pay that agent",
+          lines: [
+            { label: 'Why', value: why.slice(0, 240) },
+            ...(badge.agent
+              ? [
+                  {
+                    label: 'Agent',
+                    value: `${badge.agent.name} · ${badge.agent.badge}`,
+                  } satisfies CardLine,
+                ]
+              : []),
+            { label: 'Badge', value: badge.why },
+            { label: 'Checked', value: checkedAtLine(badge.checkedAt) },
+            { label: 'Paid', value: 'nothing' },
+          ],
+          buttons: [],
+        },
+        { subcaption: why.slice(0, 120) },
+      );
+      return { card: refused ?? toCardDto(row) };
+    }
+    // One press pays once: a second tap while this one is in flight moves nothing.
+    if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
+      throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
+    }
+    const r = await payAgent({
+      userId: row.userId,
+      url: paying.url,
+      amountAtomic: paying.amountAtomic,
+      payTo: paying.payee,
+    });
+    if (r.status !== 'settled') {
+      const why = r.reason.slice(0, 120);
+      // "Unconfirmed" is not "failed": a payment that may have gone through must
+      // not tell the person nothing moved, or they will pay twice.
+      const unconfirmed = r.status === 'unknown';
+      const failed = await this.d.sender.update(
+        row.id,
+        {
+          state: 'failed',
+          title: unconfirmed ? "Couldn't confirm that payment" : "Couldn't pay that agent",
+          lines: [
+            { label: 'Why', value: why },
+            {
+              label: 'Paid',
+              value: unconfirmed ? 'unknown, check before paying again' : 'nothing',
+            },
+          ],
+          buttons: [],
+        },
+        { subcaption: why },
+      );
+      return { card: failed ?? toCardDto(row) };
+    }
+    const receipt = safeUrl(r.explorerUrl);
+    const lines: CardLine[] = [
+      { label: 'Paid', value: `${r.price} CCD`.slice(0, 120) },
+      { label: 'Settlement', value: r.txHash.slice(0, 120) },
+      { label: 'Badge', value: badgeGateLine(badge.checkedAt) },
+      ...(receipt ? [{ label: 'Receipt', value: receipt.slice(0, 120) } satisfies CardLine] : []),
+    ];
+    const buttons: CardButton[] = receipt
+      ? [{ id: 'receipt', label: 'Open receipt', action: 'open', value: receipt }]
+      : [];
+    const card = await this.d.sender.update(
+      row.id,
+      {
+        state: 'done',
+        type: 'done',
+        title: 'Paid the other agent',
+        amount: `${r.price} CCD`.slice(0, 40),
+        lines,
+        buttons,
+        ...(receipt ? { receiptUrl: receipt } : {}),
+      },
+      { subcaption: 'settled.' },
+    );
+    return { card: card ?? toCardDto(row) };
   }
 
   /** Edit a draft's text. No Face ID: nothing is sent until Send + Face ID. */

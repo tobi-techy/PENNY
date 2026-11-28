@@ -124,6 +124,24 @@ const BaseEnv = z.object({
   /** Agent-to-agent service prices over x402. off = no quote_agent_service tool. */
   X402_QUOTE: z.enum(['on', 'off']).default('off'),
   X402_SERVICE_URL: z.url().default('http://localhost:4020/guard/review'),
+  /**
+   * Paying a peer agent's price from the approve press. Three switches all have to
+   * agree before a press can sign: this one, DRY_RUN=0, and CONCORDIUM_NETWORK=testnet.
+   * Anything else fails closed with one sentence naming the setting, never a stub.
+   */
+  X402_PAY: flag.default('0'),
+  X402_PAYER_SEED_PATH: optionalStr,
+  /** Credential index on the payer account. */
+  X402_PAYER_CREDENTIAL: z.string().regex(/^\d+$/, 'must be a credential index').default('0'),
+  /** The payer account, when it is not the registry owner account. */
+  X402_PAYER_ACCOUNT: optionalStr,
+  /** Per-payment ceiling in CCD. Anything above it is refused before signing. */
+  X402_MAX_CCD: z
+    .string()
+    .regex(/^\d+(\.\d{1,6})?$/, 'must be an amount of CCD like 0.05')
+    .default('0.05'),
+  /** The Node payer the engine spawns; it signs with @concordium/web-sdk. */
+  X402_PAY_SCRIPT: z.string().default('services/x402/src/pay.mjs'),
 
   /**
    * Serves the public /demo: a judge gets a throwaway thread that runs the real

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { atomicToCcd, quoteService } from '../src/brain/x402.ts';
+import { atomicToCcd, ccdToAtomic, quoteService } from '../src/brain/x402.ts';
 
 function paid(requirements: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const header = Buffer.from(
@@ -23,6 +23,31 @@ describe('atomicToCcd', () => {
     expect(atomicToCcd('0.5')).toBe('0.5');
     expect(atomicToCcd('-1')).toBe('-1');
     expect(atomicToCcd('')).toBe('');
+  });
+});
+
+describe('ccdToAtomic', () => {
+  it('converts whole and fractional CCD to atomic units without floating point', () => {
+    // X402_MAX_CCD goes through this, so the number on the line is the number the
+    // ceiling becomes: 0.05 CCD is 50000 atomic, and 1 is a million.
+    expect(ccdToAtomic('0.05')).toBe('50000');
+    expect(ccdToAtomic('1')).toBe('1000000');
+    expect(ccdToAtomic('0.000001')).toBe('1');
+    expect(ccdToAtomic('1.2')).toBe('1200000');
+    expect(ccdToAtomic('1.234567')).toBe('1234567');
+    expect(ccdToAtomic(' 0.5 ')).toBe('500000');
+    expect(ccdToAtomic('0')).toBe('0');
+  });
+
+  it('refuses anything that is not an amount of CCD', () => {
+    // Seven decimals cannot be atomic CCD, and a word is not a number: both must
+    // be null so the caller (the payer, the boot check) refuses instead of guessing.
+    expect(ccdToAtomic('1.2345678')).toBeNull();
+    expect(ccdToAtomic('abc')).toBeNull();
+    expect(ccdToAtomic('')).toBeNull();
+    expect(ccdToAtomic('-1')).toBeNull();
+    expect(ccdToAtomic('1e6')).toBeNull();
+    expect(ccdToAtomic('.5')).toBeNull();
   });
 });
 

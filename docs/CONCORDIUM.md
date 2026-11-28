@@ -1,6 +1,6 @@
 # Penny on Concordium: accountability layer plan
 
-Status: **plan plus a completed registration spike**. The four badges are live on testnet. The engine has a read-only `verify_agent` tool (off by default, `CONCORDIUM_VERIFY=on` turns it on) and public passport pages at `/agents`. Approval-card facts and the CIS-8 binding are still open. This document does not change `ARCHITECTURE.md` or `SECURITY.md`. If implementation would change either contract, propose that doc change first.
+Status: **plan plus a completed registration spike**. The four badges are live on testnet. The engine has a read-only `verify_agent` tool (off by default, `CONCORDIUM_VERIFY=on` turns it on) and public passport pages at `/agents`. Approval-card facts are still open; Penny's operator NEAR key is bound through CIS-8 on testnet and reads back `Active` (§5.3). This document does not change `ARCHITECTURE.md` or `SECURITY.md`. If implementation would change either contract, propose that doc change first.
 
 Hackathon: Concordium Trusted Agents (Encode Club), build window 19 Nov to 9 Dec 2026.
 Decision: NEAR remains the money rail. Concordium is the identity and accountability rail.
@@ -22,7 +22,7 @@ Every badge returns `badge_valid: true` with zero issues, including `hash_matche
 
 One caveat:
 
-- CIS-8 is not bound yet because no operator NEAR key is present in this environment.
+- The binding is done, so this is read back rather than assumed. On 28 Nov 2026 the registry returned `owner_of_key` for `near:testnet` key `be83f8c7…617a` as owner `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, `proof_scheme: solana-ed25519`, metadata `near_account = penny-tobi.testnet`, `status: Active`, `last_updated 2026-11-16T12:45:12Z`. `agent_by_external_reference` on `<12801,0>` with that key returned token `1169`, badge `JyP9Wd81dn3JwiAs6agks`, the Penny card URI, and `metadata_hash_hex 3484d6ce…`. What is still missing is the card side: the Agent Card does not carry the external reference (§5.3), so the lookup works from the registry outwards, not from a fetched card inwards.
 
 ## 1. What we are building
 
@@ -206,6 +206,7 @@ Engine surface:
 - Tool behavior: if the MCP is unavailable, return `unavailable` and say so. Never say "verified" without a check. Done.
 - Passport pages: done, `apps/engine/src/passport/routes.ts`. Same-origin stylesheet at `/agents/passport.css` rather than inline CSS, because the strict CSP has no `unsafe-inline`. Their own header policy in `http/security.ts` (`isPassportPath`, `passportHeaders`) so `default-src 'none'` does not block the stylesheet.
 - Card facts: when a counterparty badge is supplied, add `{ label: "Accountability", value: "verified by concordium · <badge>" }` to `approval.facts`. Do not add the badge to `IntentPlan`; `planHash` and the test vectors stay unchanged.
+- Pay gate: the approve press on a quote card is the only path that moves CCD without Face ID, and it now runs a plan (`apps/engine/src/x402/plan.ts`) rather than a URL: payee, atomic amount, asset, network, the badge that stood behind the payee, and a ten-minute expiry, all required by a strict schema. Before the payer child starts, the engine reads the payee's account from the registry again. That read is tri-state — `valid`, `invalid`, or `unknown` — and carries one clause of why, the same envelope the payer script's `pay.mjs` prints as `payeeBadge` and refuses on with `payee_unbadged`. Anything but `valid` stops the payment, and the card names the agent, the reason, the read time and `Paid: nothing`; a card that asks for more than `X402_MAX_CCD` is refused with the ceiling named in CCD, and the payable card shows that ceiling before the press. A quote drawn for an account with no valid badge carries no pay button at all. Nothing is spent at quote time. 6 engine tests in `apps/engine/test/concordium-trust.test.ts`.
 - `concordium_checks` table, phase 2: append-only log of subject, badge, network, verdict, checks, owner, card URL, checked at. No migration in phase 1. `approval_events` already records the approval side.
 
 Environment additions, all optional with safe defaults so the engine still boots without them:
@@ -217,6 +218,33 @@ CONCORDIUM_NETWORK=testnet
 ```
 
 The owner seed and NEAR private key are ops-script only. They are not read by the engine.
+
+### Payside environment: the contract, in full
+
+Two sets of names meet at the approve press and they are not interchangeable. The engine reads plain
+`X402_*` (plus `DRY_RUN` and `CONCORDIUM_NETWORK`); the Node child it spawns reads `PENNY_X402_*` (plus
+`PENNY_CONCORDIUM_SEED`). Setting the child's names on the engine does nothing, and setting the engine's
+names on the child does nothing. The authoritative list is `PAYER_ENV` in
+`apps/engine/src/x402/payer.ts`, the child's environment is built from it, and
+`apps/engine/test/x402-payer.test.ts` fails if either half drifts. Every row is optional in the sense
+that the engine still boots; all of them must be right before a press can pay.
+
+| Engine reads | Child receives | Default when unset | A press shows instead of paying |
+| --- | --- | --- | --- |
+| `X402_PAY` | — (build switch) | `0` | `paying another agent needs X402_PAY=1 on this build` |
+| `DRY_RUN` | — (build switch) | `1` | `paying another agent needs DRY_RUN=0 on this build` |
+| `CONCORDIUM_NETWORK` | `PENNY_X402_NETWORK` | `testnet` | `paying another agent runs on testnet only…` |
+| `X402_PAYER_SEED_PATH` | `PENNY_CONCORDIUM_SEED` | none | `…needs X402_PAYER_SEED_PATH set, at a file that exists` |
+| `X402_PAYER_ACCOUNT` | `PENNY_X402_PAYER` | absent → the child's `config.ownerAccount` | n/a (the child refuses an account it cannot sign from) |
+| `X402_PAYER_CREDENTIAL` | `PENNY_X402_PAYER_CREDENTIAL` | `0` | passed to the payer script, which derives its key from it: use the credential the funded account sits on |
+| `X402_MAX_CCD` | `PENNY_X402_MAX_PER_PAYMENT` | `0.05` | `…needs X402_MAX_CCD set to a positive amount`, or `over the … CCD ceiling` |
+| `X402_PAY_SCRIPT` | — (the script to run) | `services/x402/src/pay.mjs` | `…needs the payer script at X402_PAY_SCRIPT, which is not there` |
+
+`PENNY_X402_MAX_PER_PAYMENT` is the amount on the card, not `X402_MAX_CCD`: the card is the
+authorisation, so `X402_MAX_CCD` only bounds what any card may ask for. The child also inherits `PATH`,
+`HOME`, `NODE_OPTIONS` and `NODE_EXTRA_CA_CERTS` unchanged, and nothing else — in particular no
+`SPECTRUM_*` secret and no other `PENNY_*` value. For the demo, `X402_MAX_CCD` has to be at least `0.5`,
+because that is what the seller quotes.
 
 ## 7. Agent Cards and passport pages
 
@@ -292,7 +320,7 @@ Current as of 16 Nov 2026. Beats marked **[built]** are demonstrated, not descri
 | 1:20–1:45 | **[built]** Hit the registry directly: `check-badge` returns `badge_valid: true`, `owner_matches`, `hash_matches_on_chain`, `verification_present`. Then re-fetch the card and hash the served bytes to prove they match the pin. |
 | 1:45–2:05 | **[built]** Text: "check amara's agent before I pay her." `verify_agent` answers in the thread with a verdict and evidence. |
 | 2:05–2:30 | **[built]** CIS-8. Open `penny-passport.vercel.app/agents/penny` and point at "Also answers to penny-tobi.testnet". The NEAR address resolves to token 1169 — no website required to believe it. |
-| 2:30–2:50 | **[partial]** x402. `curl` the paid endpoint: 402 with a price, `payTo` taken from Guard's on-chain wallet. Retry as an agent with no badge and show it refused *before* being charged. Say plainly that settlement needs three distinct accounts and is not claimed yet. |
+| 2:30–2:50 | **[partial]** x402. `curl` the paid endpoint: 402 with a price, `payTo` taken from Guard's on-chain wallet. Retry as an agent with no badge and show it refused *before* being charged. Say plainly that settlement needs three distinct accounts and is not claimed yet. The engine side is wired: the quote card carries a plan naming payee, amount, badge and expiry; the approve press re-reads the payee's badge from the registry and, if it is no longer valid, refuses with the state and read time instead of paying, and otherwise spawns the Node payer and reports only the settlement hash it hands back. A build that is not explicitly cleared to spend refuses with one sentence. No settled transfer has been recorded from this branch, so the beat stays `[partial]`. |
 | 2:50–3:00 | Architecture: NEAR is the money rail, Concordium is the accountability rail. One owner, four agents. |
 
 Rules for recording: do not rely on live model latency for the money card; pre-warm the conversation and keep prompts short. Record a backup take. Never show a terminal containing a seed, key, or `.env`.
@@ -301,7 +329,7 @@ Rules for recording: do not rely on live model latency for the money card; pre-w
 
 Penny already runs a multi-agent crew in iMessage with non-custodial NEAR accounts, Face ID approvals, Guard spending limits, and TEE-attested inference. This build adds Concordium as the accountability rail: four core agents are registered in CIS-8004 on testnet, each with a public Agent Card whose bytes are pinned on chain and a Verified by Concordium badge any counterparty can resolve directly, over MCP, or from an HTTPS URL. Penny's NEAR operator key is bound through CIS-8, so the address it already uses resolves back to token 1169 without trusting a web page. An x402 payment path is built and verified up to settlement: a self-hosted facilitator that sponsors the fee, a seller whose `payTo` comes from the registry rather than a constant, and a gate that refuses buyers without a badge before charging them.
 
-Production means one mainnet owner account created with a production Concordium identity provider — the testnet credential here is a test artefact and is described as one — the same cards pinned to `<10082,0>`, the key binding on `<10081,0>`, and owner key material moved from a local `0600` file into a managed signer with rotation. The registration scripts take only signatures, so the operator key never has to share a machine with the signing flow. Badge checks sit inside a payment path, so the resolver must be monitored and must fail closed; that policy is implemented and needs alerting. Closing the three-account gap turns the x402 path into a real settled agent-to-agent payment. NEAR remains the settlement rail for user money and no user funds or keys move to Concordium. We do not claim EU AI Act compliance: the append-only approval and Guard records are designed to support Article 12 record-keeping, and we will map them with counsel before making that claim.
+Production means one mainnet owner account created with a production Concordium identity provider — the testnet credential here is a test artefact and is described as one — the same cards pinned to `<10082,0>`, the key binding on `<10081,0>`, and owner key material moved from a local `0600` file into a managed signer with rotation. Today's registration scripts are the opposite of a signatures-only flow: `scripts/concordium/register.mjs` reads the owner seed from disk, derives the signing key from it in-process, and submits signed transactions itself, so the seed and the signing flow share a machine. Moving the owner key into a managed signer that hands back only signatures is a requirement of the mainnet path, not a property of this build. Badge checks sit inside a payment path, so the resolver must be monitored and must fail closed; that policy is implemented and needs alerting. Closing the three-account gap turns the x402 path into a real settled agent-to-agent payment. NEAR remains the settlement rail for user money and no user funds or keys move to Concordium. We do not claim EU AI Act compliance: the append-only approval and Guard records are designed to support Article 12 record-keeping, and we will map them with counsel before making that claim.
 
 ## 12. Risks and mitigations
 
