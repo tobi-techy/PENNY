@@ -29,7 +29,7 @@ Pre-open three browser tabs, in this order:
 2. `https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Wd81dn3JwiAs6agks?network=testnet`
 3. `https://ccdexplorer.io/testnet/transaction/3d52e2e26098cef61dd818892bf182cfb842a4a3b6e7f8c3668b5fbf7f6a06e4`
 
-Click **Check the badge** on the page (tab 2 opens), then hold on `"badge_valid": true` for a beat.
+Switch to the pre-opened tab 2 for the badge JSON and hold on `"badge_valid": true` for a beat. Do not click the page's **Check the badge** link mid-take: it is a plain `<a href>` with no `target` (`apps/engine/src/passport/routes.ts:265`), so it navigates this tab away to the same JSON and Beat 5 then has no agent page to come back from. Keep the same tab order in both dry runs.
 
 Say: *"Four agents, one owner account. This badge resolves on chain, and the registry checks that the card that account published is still the card it pinned."*
 
@@ -120,12 +120,16 @@ Then, plainly: *"The approve-and-pay path inside the thread is being wired now; 
 | Role | Account | Env |
 | --- | --- | --- |
 | Sponsor (pays the fee only) | owner account (already funded) | `PENNY_X402_SPONSOR` (defaults to owner) |
-| Payer (holds the 0.5 CCD price, carries a badge) | a second badged account | `PENNY_X402_PAYER` + `PENNY_CONCORDIUM_SEED` |
+| Payer (holds the 0.5 CCD price) | a second account that owns a registered, badged agent | `PENNY_X402_PAYER` + `PENNY_CONCORDIUM_SEED` |
 | Payee (receives the 0.5 CCD) | a third account | `PENNY_X402_PAY_TO`, or re-point Guard's on-chain `agentWallet` |
+
+The payer is not just funded. Guard's gate calls `check_account_badges(owner_account)` and lets the request through only if an agent owned by that account has `badge_valid === true` (`payerHasBadge` in `services/x402/src/server.mjs`), so the payer needs its own owner account, its own pinned card and a passing verification. A funded key with no registered agent films the 403 from Beat 3, not a payment.
+
+That is the piece nothing in this repo can currently produce. `scripts/concordium/register.mjs` pins testnet `ipIdentity 0` for identity issuance, and the 16 November attempt logged in `docs/CONCORDIUM-AGENT-PAYMENTS.md` failed on every route: provider unreachable, `extra --cred` rejected by the node, the two live providers needing onboarding. Until a second identity exists, Beat 4 cannot be recorded honestly — cut it and say in Beat 5 what is still pending.
 
 Prefer re-pointing `agentWallet` on chain: it keeps "where to pay is read from the registry" true on camera. If you use `PENNY_X402_PAY_TO` instead, do not say `payTo` came from the registry in that take.
 
-The seed file named by `PENNY_CONCORDIUM_SEED` must be the key for the address in `PENNY_X402_PAYER`; a mismatched pair fails at signing, not at the gate.
+One check before recording: the seed file named by `PENNY_CONCORDIUM_SEED` must be the key for the address in `PENNY_X402_PAYER`, and nothing enforces it. `pay.mjs` only asserts an address was supplied, and web-sdk 12's `signTransaction` signs the digest without comparing the key to the sender in the header. A mismatch surfaces later, as an invalid signature at the facilitator's verify (rule 8) — and in Beat 3 not even there, because the gate reads the address out of the header and returns 403 before any verification runs. Derive the address from the seed once and compare it instead of trusting the refusal on camera.
 
 ## Beat 5 — the pages stay up (2:35–2:50)
 
@@ -145,7 +149,7 @@ Nothing in this list happens for the first time on camera.
 2. **Dependencies.** `cd services/x402 && npm ci` (its own Node tree; the repo's `bun install` does not cover it).
 3. **Facilitator.** `cd services/x402 && node --dns-result-order=ipv4first src/facilitator.mjs` — it needs the sponsor seed and must log that it is listening on 4021.
 4. **Seller.** `cd services/x402 && node --dns-result-order=ipv4first src/server.mjs` — logs `payTo …`, `price 500000 (atomic CCD)`, `network`, `facilitator http://localhost:4021`.
-5. **Everything remote still answers.** Fetch the four passport pages, the four badge checks, and the four pin transactions. A dead link on camera is worse than a dropped beat.
+5. **Everything remote still answers.** Fetch the four passport pages, the four card files and the four badge checks. Do not use an explorer page as the check: both CCDExplorer and CCDScan answer `200` for a transaction hash that does not exist, so the badge JSON is the only remote link whose content you can confirm. A dead link on camera is worse than a dropped beat.
 6. **Penny with `CONCORDIUM_VERIFY=on`** — restart after changing the variable, then run Beat 2's message once to confirm the wording.
 7. **A funded payer.** Check the payer's balance covers 0.5 CCD plus nothing else; the fee is the facilitator's.
 8. **Two dry runs, end to end, timed.** Run one: all six beats, stopwatch, note where you ran long. Run two: identical to the take, in the same window and the same tab order.

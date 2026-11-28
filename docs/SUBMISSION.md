@@ -6,6 +6,8 @@ Penny is a money crew that lives in an iMessage thread. This build gives its fou
 
 Every claim below has a live URL, a transaction hash, or a test behind it. Everything on this page was re-fetched on **28 November 2026**; §4 shows what each check returned.
 
+**Filling in the entry form?** Use [`SUBMISSION-FORM.md`](SUBMISSION-FORM.md): one paste-ready answer per form field, in the form's order. This page is the long read behind those answers.
+
 ---
 
 ## 1. The problem
@@ -73,7 +75,7 @@ Each badge check returns `issues: []` and every sub-check true: `on_chain_agent_
 
 ### Registration and card pins
 
-Owner account: [`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT). All ten transactions below return HTTP 200 on CCDExplorer.
+Owner account: [`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT). Both explorers render client-side and answer `200` for any hash, a nonexistent one included, so a page that loads is not evidence. The hashes below are the registry's own records and the values in `CONCORDIUM_PROOF.md`; each should open on sender `3ewJ…` with a finalised status.
 
 | Agent | Register | Card pin |
 | --- | --- | --- |
