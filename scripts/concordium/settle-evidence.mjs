@@ -211,12 +211,22 @@ writeFileSync(OUT, `${JSON.stringify(evidence, null, 2)}\n`);
 console.log(`\nwrote ${OUT}`);
 console.log('checks', evidence.checks);
 
+// Atomic CCD has six decimals; formatting it by dividing by 1e6 would round a
+// balance at the seventh digit and misreport the sponsor's exact charge.
+function formatCcd(atomic) {
+  const digits = String(atomic ?? '');
+  if (!/^\d+$/.test(digits)) return digits;
+  const whole = digits.slice(0, -6).replace(/^0+(?=\d)/, '') || '0';
+  const fraction = digits.slice(-6).padStart(6, '0').replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : whole;
+}
+
 const markdown = `
 ### Settlement, read from chain state
 
 - request: \`GET ${new URL(url).pathname}${new URL(url).search}\` -> HTTP ${evidence.settlement.httpStatus}, settled ${evidence.settlement.settled}
 - transaction: ${evidence.settlement.explorer}
-- price: ${evidence.settlement.amountAtomic} atomic CCD (${Number(evidence.settlement.amountAtomic) / 1e6} CCD)
+- price: ${evidence.settlement.amountAtomic} atomic CCD (${formatCcd(evidence.settlement.amountAtomic)} CCD)
 - payer (credential ${evidence.settlement.payerCredential}): ${explorerAccount(evidence.settlement.payer)}
 - payee (Guard's registry wallet): ${explorerAccount(evidence.settlement.payee)}
 

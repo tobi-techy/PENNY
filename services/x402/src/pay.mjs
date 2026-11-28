@@ -24,6 +24,7 @@ import { getExplorerTxUrl } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
+import { exceedsCap } from './quote.mjs';
 import { accountForCredential, CAIP2, loadSigner, NETWORK } from './shared.mjs';
 
 const JSON_MODE = process.argv.includes('--json') || process.env.PENNY_X402_JSON === '1';
@@ -167,6 +168,13 @@ result.amountAtomic = quotedAmount == null || quotedAmount === '' ? null : Strin
 result.asset = requirement?.asset ?? result.asset;
 note(`quote: ${result.amountAtomic ?? '?'} atomic ${result.asset} to ${result.payee}`);
 
+if (result.amountAtomic != null && exceedsCap(result.amountAtomic, MAX_PER_PAYMENT)) {
+  result.error = `quote_above_cap: ${result.amountAtomic} atomic CCD is over the ${MAX_PER_PAYMENT} cap`;
+  note(result.error);
+  emit(result, 2);
+  process.exit(2);
+}
+
 if (result.payee && result.payee === payer.address) {
   result.error =
     'payer_is_payee: the account signing the payment is the account being paid, so this run would move no CCD';
@@ -227,6 +235,20 @@ try {
 }
 if (result.transaction) {
   result.receipt = await receiptOf(result.transaction);
+  // The preflight quote and the paid transfer are two different reads of the
+  // seller: report what the chain moved, and keep the quote beside it so a price
+  // that changed between the two is visible rather than papered over.
+  const transfer = result.receipt.transfer;
+  if (transfer) {
+    result.quoted = { amountAtomic: result.amountAtomic, payee: result.payee };
+    if (transfer.amount !== result.amountAtomic || transfer.to !== result.payee) {
+      note(
+        `paid ${transfer.amount} to ${transfer.to}, quoted ${result.amountAtomic} to ${result.payee}`,
+      );
+    }
+    result.amountAtomic = transfer.amount;
+    result.payee = transfer.to;
+  }
   if (result.receipt.sponsorCost) {
     note(
       `receipt: payer cost ${result.receipt.senderCost}, fee ${result.receipt.sponsorCost} paid by ${result.receipt.sponsor}`,

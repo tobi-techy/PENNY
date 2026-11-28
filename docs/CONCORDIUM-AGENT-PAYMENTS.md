@@ -194,8 +194,64 @@ PENNY_CONCORDIUM_CREDENTIAL=0 PENNY_X402_SPONSOR=3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GW
 PENNY_X402_PORT=4020 PENNY_X402_FACILITATOR_URL=http://localhost:4021 \
   node services/x402/src/server.mjs &
 
+# the buyer is credential 1 of the same seed; refuse to run if it is the payee
+PENNY_X402_PAYER=4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe \
+PENNY_CONCORDIUM_CREDENTIAL=1 \
+  node services/x402/src/pay.mjs 'http://localhost:4020/guard/review?topic=acme-ltd' --json
+
 node scripts/concordium/settle-evidence.mjs   # writes docs/x402-settlement-evidence.json
 ```
+
+The facilitator's signer is the seed's credential 0, so `PENNY_CONCORDIUM_CREDENTIAL`
+must agree with the account named in `PENNY_X402_SPONSOR`; it refuses to start when
+they differ, rather than sponsoring a transaction it cannot sign. The facilitator
+also takes `PENNY_X402_SELLER_URL` when the resource it checks against is not the
+default `http://localhost:4020/guard/review`.
+
+`services/x402` is its own Node tree (`@x402/concordium` needs web-sdk 12, which
+Bun cannot import), so its tests run under Node:
+
+```bash
+bun test services/x402/test/quote.test.mjs   # the quote comparison, no network
+cd services/x402 && npm run test:node        # derived keys differ per credential
+```
+
+The credential-derivation test is the guard on the bug above: it asserts that
+credential 1 of one identity derives a different key from credential 0, so the
+mistake cannot come back as a passing build.
+
+### The facilitator sponsors only what the seller published
+
+A facilitator that sponsors any well-formed sponsored transfer is a faucet with
+extra steps: anyone could name Guard's account as payee, or a zero amount, and
+have us pay the fee. So `/verify` and `/settle` both re-read the resource's unpaid
+402 and compare the requirement the caller sent against the terms the resource is
+publishing right now, and refuse anything else with HTTP 402 and
+`requirement_not_issued`. The comparison covers only the fields that move money
+(scheme, network, asset, amount, payee), so a caller cannot substitute a cheaper
+or differently-directed transfer while keeping the rest of the quote intact.
+
+That is checked two ways. `services/x402/test/quote.test.mjs` runs the comparison
+without a network (`bun test services/x402/test/quote.test.mjs`). Against the live
+pair on 28 Nov 2026, with the seller publishing `500000` atomic CCD to
+`3ewJ…` on `ccd:4221…`, all three tampered requirements were refused on both
+endpoints, and the published terms passed the check and were only then rejected
+for a malformed payload:
+
+| requirement sent to `/settle` and `/verify` | answer |
+| --- | --- |
+| `payTo` redirected to the payer `4Nmi…` | 402 `requirement_not_issued` |
+| `amount` `500000` → `1` | 402 `requirement_not_issued` |
+| network swapped to mainnet `ccd:9dd9…` | 402 `requirement_not_issued` |
+| the exact published terms | passes, then fails on the junk payload |
+
+The legitimate quote still settles through the hardened facilitator — tx
+`d8213563390c2e3e98b05a524f1a54d59795a78db6087310a7b8fb8cbb97f84c` and
+`1f4e705a1b9853471d6639a296deebc43494ec7918ce92cb37268d936792c3f4` — so the
+refusal is a wall beside the door, not in place of it.
+
+The facilitator fails closed: if the resource cannot be reached, it refuses rather
+than sponsoring on trust (`published_terms_unavailable`).
 
 `settle-evidence.mjs` exits non-zero unless every check holds: the payer debited by exactly the price, the payee credited by exactly the price, the payer's on-chain cost `0`, the sponsor's charge matching its balance change, the payer neither payee nor sponsor, settlement true, the refusal a 403, and the refusal moving nothing.
 

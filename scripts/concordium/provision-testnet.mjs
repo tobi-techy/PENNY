@@ -204,9 +204,9 @@ async function stageAccounts() {
   log('use these with the x402 service:');
   log(`  PENNY_CONCORDIUM_SEED=${join(STATE_DIR, 'seed.txt')}`);
   log(`  PENNY_X402_SPONSOR=${accounts.accounts.sponsor.address}`);
-  log(`  PENNY_X402_PAYER=${accounts.accounts.payer.address} PENNY_X402_CREDENTIAL=1`);
+  log(`  PENNY_X402_PAYER=${accounts.accounts.payer.address} PENNY_CONCORDIUM_CREDENTIAL=1`);
   log(
-    `  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_X402_CREDENTIAL=2`,
+    `  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_CONCORDIUM_CREDENTIAL=2`,
   );
   return accounts;
 }
@@ -227,7 +227,30 @@ async function stageBuyer() {
   const cardUrl = `${CARD_BASE_URL}/agents/${BUYER_SLUG}/agent-card.json`;
   const cardPath = join(REPO, 'agents', BUYER_SLUG, 'agent-card.json');
 
-  if (!existsSync(cardPath)) {
+  // A card left in the repo by an earlier provisioning names the owner and token
+  // of that run, so reusing it would pin this buyer to a token it does not hold.
+  const existing = (() => {
+    try {
+      const card = JSON.parse(readFileSync(cardPath, 'utf8'));
+      const params = card?.capabilities?.extensions?.[0]?.params;
+      return {
+        owner: params?.owner?.account?.split(':').pop() ?? null,
+        agentId: card?.registrations?.[0]?.agentId ?? null,
+      };
+    } catch {
+      return { owner: null, agentId: null };
+    }
+  })();
+  const stale =
+    existing.owner !== null &&
+    (existing.owner !== address || String(existing.agentId) !== String(agent.tokenId));
+  if (stale) {
+    log(
+      `rebuilding the card: it names owner ${existing.owner} as agent ${existing.agentId}, this run registered ${address} as agent ${agent.tokenId}`,
+    );
+  }
+
+  if (!existsSync(cardPath) || stale) {
     log('building the card');
     await new Promise((done, fail) => {
       const child = spawn(process.execPath, [join(HERE, 'build-cards.mjs'), BUYER_SLUG], {
