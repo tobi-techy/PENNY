@@ -8,6 +8,8 @@ Every claim below has a live URL, a transaction hash, or a test behind it. Every
 
 **Filling in the entry form?** Use [`SUBMISSION-FORM.md`](SUBMISSION-FORM.md): one paste-ready answer per form field, in the form's order. This page is the long read behind those answers.
 
+**The receipts are in [`CONCORDIUM_PROOF.md`](../CONCORDIUM_PROOF.md)** — the machine-generated record of what each of the four agents has on Concordium testnet: its register transaction, the card-pin transaction and the SHA-256 the pin anchored, the card URL it pinned, and the CIS-8 binding. Read it beside this page: here is the argument, there is the chain.
+
 ---
 
 ## 1. The problem
@@ -32,10 +34,13 @@ No setup, no wallet:
 
 | Open this | You should see |
 | --- | --- |
-| [`penny-passport.vercel.app`](https://penny-passport.vercel.app/) | Four agents, one owner account, one badge each |
+| [`penny-passport.vercel.app/agents/`](https://penny-passport.vercel.app/agents/) | Four agents, one owner account, one badge each |
 | [`…/agents/penny`](https://penny-passport.vercel.app/agents/penny) | Card SHA-256, the on-chain pin, and links to every transaction |
+| [`…/agents/index.json`](https://penny-passport.vercel.app/agents/index.json) | The same crew as JSON: token ids, badges, card URLs and card hashes |
 | [Badge check for `JyP9Wd81dn3JwiAs6agks`](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Wd81dn3JwiAs6agks?network=testnet) | `"badge_valid": true`, every sub-check `true` |
 | [The owner account on CCDExplorer](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT) | Registration and card-pin transactions, in order |
+
+Those pages are static files in `apps/engine/public-static/`, deployed to Vercel and reachable with no account. Hosting is the one part of this that leans on a third party we do not control, so it is worth saying plainly: the pages are a Vercel deployment, not a promise of permanence. The durable half is the chain record — the account pinned the card URL and its hash, so a host that went away would take the badge down with it and the registry would say so on the next check.
 
 Then prove the pin is real, without trusting us:
 
@@ -75,7 +80,9 @@ Each badge check returns `issues: []` and every sub-check true: `on_chain_agent_
 
 ### Registration and card pins
 
-Owner account: [`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT). Both explorers render client-side and answer `200` for any hash, a nonexistent one included, so a page that loads is not evidence. The hashes below are the registry's own records and the values in `CONCORDIUM_PROOF.md`; each should open on sender `3ewJ…` with a finalised status.
+Owner account: [`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT). Every link in this section was fetched on 28 November 2026 and each one opens on the transaction it names. The status code is not the check — CCDExplorer answers `200` for any hash, a nonexistent one included — but its pages are server-rendered, so the body is: a real hash shows the block height, timestamp, sender and the contract function, and a nonexistent one renders "Can't find the transaction at `<hash>` on testnet" instead. CCDScan renders in the browser, so the same account appears there only with JavaScript on; checked in a browser, it shows the owner account with a balance and 27 transactions.
+
+What the pin transactions themselves show is the part that needs no trust in our host: `setAgentURI` carries the card URL in `agent_uri` and the pinned digest in `metadata_hash`, whose bytes are exactly the SHA-256 above. Read the hash off the chain and the passport's copy of it is a convenience.
 
 | Agent | Register | Card pin |
 | --- | --- | --- |
@@ -93,7 +100,7 @@ Resolved live: `owner_of_key` returns the owner account, `status: Active`, and m
 
 ## 5. What is unusual about this build
 
-**The card bytes are the arrow of trust.** A card's SHA-256 is pinned on chain and our passport serves the file verbatim — and **returns `503` rather than serve bytes that no longer match the pin** (`apps/engine/src/passport/routes.ts`). A verifier that silently passes a changed card is worse than no verifier.
+**The card bytes are the arrow of trust.** A card's SHA-256 is pinned on chain and the passport serves the file verbatim. The engine's own passport route will not serve a card whose bytes no longer hash to the pin — it answers `503` instead (`apps/engine/src/passport/routes.ts:82`). The public host is a static Vercel deployment of that route's output, so a deployed byte mismatch cannot be caught at the host; it is caught instead by the registry, whose badge check re-fetches the card and returns `hash_matches_on_chain: false`, turning `badge_valid` false on the next call. A verifier that silently passes a changed card is worse than no verifier, so that failure is designed to be visible rather than quiet.
 
 **The evidence is regenerated, not written down.** `CONCORDIUM_PROOF.md` is produced by `scripts/concordium/verify.mjs`, which pulls the registry's own `URIUpdated` event log for each token and checks that the recorded pin is the latest event, that the URI it carried is the configured URL, and that the hash it anchored is the configured hash. Building it caught a real stale hash in our own config that had survived a re-pin.
 
@@ -117,7 +124,7 @@ The seller is not deployed to a public URL, so there is nothing for a judge to `
 
 ### Settlement: pending
 
-No agent-to-agent payment has settled yet, so we do not claim one. The last observed failure was x402 rule 9, `sponsor_as_sender`: the sponsor must be neither payer nor payee, and the testnet setup had one account acting as all three. Closing it needs three distinct funded accounts, and on 28 November two of them arrived: a fresh testnet identity was issued against `ipIdentity 0` and two payer credentials deployed from it ([`d06d45d5`](https://ccdexplorer.io/testnet/transaction/d06d45d5225f77af2904e2b8291d7dd8593bcd092c3660c367c0533599cb8fee), [`6c9f333a`](https://ccdexplorer.io/testnet/transaction/6c9f333acc0cbe276dc3e6b71939c06ef8c53861513ea32db30bd98ceddea4cb)). What is still missing is registration: the payer must own a badged agent, because `payerHasBadge` (`services/x402/src/server.mjs:94`) gates on `check_account_badges(owner_account)`. The run sheet in `docs/DEMO.md` names the exact environment, and its Beat 4 gates on the settled hash alone.
+No agent-to-agent payment has settled yet, so we do not claim one. The last observed failure was x402 rule 9, `sponsor_as_sender`: the sponsor must be neither payer nor payee, and the testnet setup had one account acting as all three. Closing it needs three distinct funded accounts, and on 28 November two of them arrived: a fresh testnet identity was issued against `ipIdentity 0` — the provider `scripts/concordium/register.mjs:232` pins — and two payer credentials deployed from it ([`d06d45d5`](https://ccdexplorer.io/testnet/transaction/d06d45d5225f77af2904e2b8291d7dd8593bcd092c3660c367c0533599cb8fee), [`6c9f333a`](https://ccdexplorer.io/testnet/transaction/6c9f333acc0cbe276dc3e6b71939c06ef8c53861513ea32db30bd98ceddea4cb)). What is still missing is registration: the payer must own a badged agent, because `payerHasBadge` (`services/x402/src/server.mjs:94`) gates on `check_account_badges(owner_account)`. The run sheet in `docs/DEMO.md` names the exact environment, and its Beat 4 gates on the settled hash alone.
 
 <!-- SETTLEMENT-SLOT: replace this block with the settled transaction, then delete this note. -->
 

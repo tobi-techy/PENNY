@@ -4,7 +4,7 @@ Recording target: **2:50**, hard stop at 3:00. Do not fill the time; a beat that
 
 **The rule for this video: every beat is real.** A payment beat is a testnet transaction with a hash on CCDExplorer, or it is the refusal. No simulated payments, no placeholder hashes, no mocked screens. If a beat is not working on the day, drop it and say what is missing — a dropped beat costs nothing, a faked one costs the submission.
 
-Beats are in the order agreed with the Captain: badge check, then the check inside the conversation, then a buyer refused, then a buyer who is allowed through, then the permanent pages.
+Beats are in the order agreed with the Captain: badge check, then the check inside the conversation, then a buyer refused, then a buyer who is allowed through, then the public passport pages.
 
 ---
 
@@ -39,7 +39,7 @@ Then the hash. This is pasted from the clipboard, not typed:
 curl -s https://penny-passport.vercel.app/agents/penny/agent-card.json | sha256sum
 ```
 
-Say: *"That hash is the one anchored on chain for token 1169 — so the bytes you got are the bytes the chain says they should be. If they ever stop matching, our own server returns 503 rather than serve them."*
+Say: *"That hash is the one anchored on chain for token 1169 — so the bytes you got are the bytes the chain says they should be. If the two ever diverged, the registry's next badge check would come back false, because it re-fetches the card and compares it to the pin."*
 
 Also on this page, one glance only, no narration: the line *"The badge proves the owner account published this card and controls it. It does not prove the agent is safe, correct, or honest, and it is not a payment guarantee."*
 
@@ -155,7 +155,7 @@ Nothing in this list happens for the first time on camera.
 2. **Dependencies.** `cd services/x402 && npm ci` (its own Node tree; the repo's `bun install` does not cover it).
 3. **Facilitator.** `cd services/x402 && node --dns-result-order=ipv4first src/facilitator.mjs` — it needs the sponsor seed and must log that it is listening on 4021.
 4. **Seller.** `cd services/x402 && node --dns-result-order=ipv4first src/server.mjs` — logs `payTo …`, `price 500000 (atomic CCD)`, `network`, `facilitator http://localhost:4021`.
-5. **Everything remote still answers.** Fetch the four passport pages, the four card files and the four badge checks. Do not use an explorer page as the check: both CCDExplorer and CCDScan answer `200` for a transaction hash that does not exist, so the badge JSON is the only remote link whose content you can confirm. A dead link on camera is worse than a dropped beat.
+5. **Everything remote still answers.** Fetch the four passport pages, the four card files and the four badge checks, and confirm each card's `sha256sum` still equals its pin in `config/concordium-agents.json`. Do not read a status code as the check: CCDExplorer and CCDScan both answer `200` for a transaction hash that does not exist. CCDExplorer's page body does separate the two — a real hash shows sender, block height and the contract function, a fake one says "Can't find the transaction" — while CCDScan renders in the browser and shows nothing in a plain fetch. A dead link on camera is worse than a dropped beat.
 6. **Penny with `CONCORDIUM_VERIFY=on`** — restart after changing the variable, then run Beat 2's message once to confirm the wording.
 7. **A funded, badged payer.** Open the payer account on CCDScan and confirm the balance covers 0.5 CCD — do not film an unfunded account and do not take a provisioning report's word for the balance. Then confirm the fifth agent's badge JSON resolves with `"badge_valid": true` and that its owner account is exactly `3faPuks7…` — the credential-0 account the signing path derives, per the note in Beat 4. Any other owner account signs as the wrong key and fails at the facilitator, not at the gate. One funded account can serve both API calls; the fee is the facilitator's.
 8. **Two dry runs, end to end, timed.** Run one: all six beats, stopwatch, note where you ran long. Run two: identical to the take, in the same window and the same tab order.
