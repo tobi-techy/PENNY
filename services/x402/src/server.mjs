@@ -5,7 +5,9 @@
 //
 //  1. `payTo` is not a constant. It is read from Guard's on-chain CIS-8004
 //     `agentWallet`, so the registry is the source of truth for where an agent
-//     gets paid. Repoint the registry entry and this follows.
+//     gets paid. Repoint the registry entry and this follows, on a 60s TTL rather
+//     than only at boot; a registry we cannot read fails the quote instead of
+//     substituting an address.
 //  2. An agent without a valid Verified by Concordium badge is refused before
 //     any payment is processed. The seller asks the registry whether the buyer's
 //     agent is registered and badged there — no credential is read — which is the
@@ -19,11 +21,11 @@ import { ExactConcordiumScheme } from '@x402/concordium/exact/server';
 import { decodePaymentSignatureHeader, HTTPFacilitatorClient } from '@x402/core/http';
 import { paymentMiddlewareFromConfig } from '@x402/hono';
 import { Hono } from 'hono';
+import { mcpTool, readBadge } from './registry.mjs';
 import { CAIP2, log, NETWORK, readRegistryConfig } from './shared.mjs';
 
 const PORT = Number(process.env.PENNY_X402_PORT ?? 4020);
 const FACILITATOR_URL = process.env.PENNY_X402_FACILITATOR_URL ?? 'http://localhost:4021';
-const MCP = process.env.PENNY_REGISTRY_MCP ?? 'https://agent-registry-mcp.concordium.com';
 const network = NETWORK === 'mainnet' ? CAIP2.mainnet : CONCORDIUM_TESTNET_CAIP2;
 
 const config = readRegistryConfig();
@@ -33,81 +35,69 @@ if (!GUARD) throw new Error('guard is not in the registry config');
 /** Price in atomic units: 0.5 CCD. */
 const PRICE = process.env.PENNY_X402_PRICE ?? '500000';
 
-async function getJson(url, init) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15000) });
-  if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`);
-  return res.json();
-}
+/** How long one registry payTo read is reused before the next quote re-reads it. */
+const PAY_TO_TTL_MS = Number(process.env.PENNY_X402_PAY_TO_TTL_MS ?? 60_000);
 
-async function mcpTool(name, args) {
-  const body = await getJson(`${MCP}/mcp`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-    },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name, arguments: args },
-    }),
-  });
-  if (body.error) throw new Error(`${name}: ${body.error.message}`);
-  const text = body.result?.content?.find((c) => c.type === 'text')?.text;
-  if (!text) throw new Error(`${name}: empty result`);
-  return JSON.parse(text);
-}
+let payToRead;
 
 /**
- * Where Guard gets paid, straight from the agent record. Falls back to the owner
- * account only if the registry is unreachable, and says so, because silently
- * paying the wrong address is worse than failing to start.
+ * Where Guard gets paid: the `agentWallet` in Guard's CIS-8004 registry entry.
+ *
+ * x402 resolves a functional `payTo` on every quote, so this re-reads on a short
+ * TTL and a repointed registry entry is followed within it instead of only at
+ * boot. There is no fallback address: one the registry did not publish is one we
+ * cannot account for, so an unreadable registry refuses the quote rather than
+ * quietly sending money to the owner account. PENNY_X402_PAY_TO is the deliberate
+ * way to pin an address.
  */
-async function resolvePayTo() {
+async function payTo() {
   const override = process.env.PENNY_X402_PAY_TO;
-  if (override) {
-    log('payTo from PENNY_X402_PAY_TO:', override);
-    return override;
-  }
+  if (override) return override;
+  if (payToRead && Date.now() - payToRead.at < PAY_TO_TTL_MS) return payToRead.address;
+  let wallet;
   try {
     const agent = await mcpTool('agent_of', { network: NETWORK, token_id: GUARD.tokenId });
-    const wallet = agent?.agent_wallet ?? agent?.agentWallet;
-    if (wallet) {
-      log(`payTo from CIS-8004 agentWallet (token ${GUARD.tokenId}):`, wallet);
-      return wallet;
-    }
-    log('agent record has no agentWallet; falling back to owner account');
+    wallet = agent?.agent_wallet ?? agent?.agentWallet;
   } catch (e) {
-    log('registry lookup failed:', e.message, '— falling back to owner account');
+    throw new Error(
+      `registry read failed (${e.message}); refusing to quote a payment without a published payTo — ` +
+        'set PENNY_X402_PAY_TO to quote an address you have chosen',
+    );
   }
-  return config.ownerAccount;
+  if (!wallet) {
+    throw new Error(
+      `Guard (token ${GUARD.tokenId}) records no agentWallet in the registry; ` +
+        'set PENNY_X402_PAY_TO to quote an address you have chosen',
+    );
+  }
+  if (wallet !== payToRead?.address) {
+    log(`payTo from CIS-8004 agentWallet (token ${GUARD.tokenId}):`, wallet);
+  }
+  payToRead = { address: wallet, at: Date.now() };
+  return wallet;
 }
-
-const payTo = await resolvePayTo();
 
 /**
  * Is the agent paying us registered and badged in the Concordium agent registry?
  *
- * Fails closed. If the registry cannot answer, we do not take money we cannot
- * account for.
+ * Same reader as the buyer's payee check, so both sides of a payment agree about
+ * what a valid badge is. Fails closed: if the registry cannot answer, we do not
+ * take money we cannot account for.
  */
 async function payerHasBadge(payer) {
-  try {
-    const result = await mcpTool('check_account_badges', {
-      network: NETWORK,
-      owner_account: payer,
-    });
-    const valid = Number(result?.summary?.valid ?? result?.valid_count ?? 0);
-    const agents = Array.isArray(result?.agents) ? result.agents : [];
-    const anyValid = agents.some((a) => a?.badge_valid === true);
-    const ok = valid > 0 || anyValid;
-    log(`badge gate: ${payer} -> ${ok ? 'verified' : 'NO BADGE'} (${agents.length} agents)`);
-    return { ok, detail: { valid, agents: agents.length } };
-  } catch (e) {
-    log(`badge gate: ${payer} -> registry error (${e.message}); refusing`);
-    return { ok: false, detail: { error: e.message } };
-  }
+  const badge = await readBadge({ account: payer });
+  log(
+    `badge gate: ${payer} -> ${badge.valid ? 'verified' : 'NO BADGE'} (${badge.subject.agents ?? 0} agents)`,
+  );
+  return {
+    ok: badge.valid,
+    detail: {
+      valid: badge.subject.validAgents ?? 0,
+      agents: badge.subject.agents ?? 0,
+      checkedAt: badge.checkedAt,
+      ...(badge.error ? { error: badge.error } : {}),
+    },
+  };
 }
 
 const facilitatorClient = new HTTPFacilitatorClient({ url: FACILITATOR_URL });
@@ -185,12 +175,46 @@ app.get('/guard/review', gate, paywall, async (c) => {
   });
 });
 
-app.get('/health', (c) =>
-  c.json({ ok: true, payTo, network, price: PRICE, facilitator: FACILITATOR_URL }),
-);
+app.get('/health', async (c) => {
+  try {
+    return c.json({
+      ok: true,
+      payTo: await payTo(),
+      network,
+      price: PRICE,
+      facilitator: FACILITATOR_URL,
+    });
+  } catch (e) {
+    return c.json(
+      { ok: false, error: e.message, network, price: PRICE, facilitator: FACILITATOR_URL },
+      503,
+    );
+  }
+});
+
+// The payee-side badge read: the buyer's question ("is the agent I am about to pay
+// registered and badged, and is its recorded wallet the address it quoted?") gets
+// the same envelope the seller's own gate uses, read fresh on each call.
+app.get('/badge', async (c) => {
+  const badge = await readBadge({ tokenId: GUARD.tokenId });
+  try {
+    return c.json({ ...badge, payTo: await payTo() });
+  } catch (e) {
+    return c.json({ ...badge, payTo: null, payToError: e.message });
+  }
+});
+
+const bootPayTo = await payTo();
 
 serve({ fetch: app.fetch, port: PORT }, () => {
   log(`seller on http://localhost:${PORT}`);
-  log(`payTo ${payTo}, price ${PRICE} (atomic CCD), network ${network}`);
+  log(`payTo ${bootPayTo}, price ${PRICE} (atomic CCD), network ${network}`);
+  readBadge({ tokenId: GUARD.tokenId }).then((badge) =>
+    log(
+      badge.valid
+        ? `payee badge: ${badge.subject.badge} valid, wallet ${badge.subject.wallet ?? 'unknown'} (read ${badge.checkedAt})`
+        : `payee badge: NOT VALID (${badge.error ?? (badge.issues.join('; ') || 'registry says no')}) — buyers should refuse this seller`,
+    ),
+  );
   log(`facilitator ${FACILITATOR_URL}`);
 });

@@ -70,6 +70,9 @@ const { pageHtml, indexHtml, indexSummary, PASSPORT_CSS } = await import(
 
 const written = [];
 const skipped = [];
+// Card bytes that passed the hash check, by slug: anything else written from a
+// card file would be published without the pinned hash agreeing with it.
+const verified = new Map();
 
 // The cards first: they are the bytes pinned on chain, so they must be verbatim.
 for (const agent of config.agents) {
@@ -88,18 +91,20 @@ for (const agent of config.agents) {
     continue;
   }
   // Both paths: the canonical one referenced on chain, and the passport twin.
+  verified.set(agent.slug, raw);
   write(join('agents', agent.slug, 'agent-card.json'), raw);
   write(join('agents', agent.slug, 'card.json'), raw);
   written.push(`agents/${agent.slug}/agent-card.json`);
 }
 
-// Penny is also reachable at the A2A well-known path.
-if (config.agents.some((a) => a.slug === 'penny')) {
-  write(
-    join('.well-known', 'agent-card.json'),
-    readFileSync(join(AGENTS_DIR, 'penny', 'agent-card.json'), 'utf8'),
-  );
+// Penny is also reachable at the A2A well-known path. Same bytes, same check:
+// the copy reads the map above, so an unverified card is never published here.
+const pennyCard = verified.get('penny');
+if (pennyCard !== undefined) {
+  write(join('.well-known', 'agent-card.json'), pennyCard);
   written.push('.well-known/agent-card.json');
+} else if (config.agents.some((a) => a.slug === 'penny')) {
+  skipped.push('.well-known/agent-card.json: penny card hash not verified');
 }
 
 write(join('agents', 'index.json'), `${JSON.stringify(indexSummary(config), null, 2)}\n`);

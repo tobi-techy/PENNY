@@ -36,7 +36,74 @@ export function readRegistryConfig() {
 }
 
 /**
- * The owner account's signing key, derived from the gitignored seed.
+ * The public facts about the testnet accounts, written by
+ * scripts/concordium/provision-testnet.mjs. No key material: addresses,
+ * credential numbers, transaction hashes.
+ */
+export function readTestnetAccounts() {
+  const path = join(REPO, 'config/concordium-testnet-accounts.json');
+  if (!existsSync(path)) return null;
+  return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+/**
+ * Which credential of the identity this process signs with.
+ *
+ * Explicit on purpose. One identity can hold several credentials, and each is a
+ * separate account, so a hardcoded 0 silently makes every role the same account
+ * — which is exactly the state in which x402's sponsor-must-not-be-payer rule
+ * can never be satisfied. The engine passes this name to the payer it spawns,
+ * so the printed provisioning recipe and the signer read the same variable.
+ */
+function readCredential() {
+  if (process.env.PENNY_CONCORDIUM_CREDENTIAL !== undefined) {
+    throw new Error(
+      'PENNY_CONCORDIUM_CREDENTIAL is retired: set PENNY_X402_PAYER_CREDENTIAL instead. ' +
+        'Falling back to credential 0 would sign as a different account than the one named.',
+    );
+  }
+  const raw = process.env.PENNY_X402_PAYER_CREDENTIAL ?? '0';
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`PENNY_X402_PAYER_CREDENTIAL must be a credential index, got "${raw}"`);
+  }
+  return Number(raw);
+}
+
+export const CREDENTIAL = readCredential();
+
+/**
+ * The account a credential controls.
+ *
+ * Credential 0's address is the owner account the registry config names. After
+ * that the address is not derivable from the seed alone (it needs the identity
+ * object), so it comes from the public account facts. PENNY_X402_PAYER overrides
+ * either, which is how a run points at a payer we did not provision.
+ */
+export function accountForCredential(credential = CREDENTIAL) {
+  const override = process.env.PENNY_X402_PAYER;
+  if (credential === CREDENTIAL && override) {
+    return { address: override, source: 'PENNY_X402_PAYER' };
+  }
+  const accounts = readTestnetAccounts();
+  const entry = Object.values(accounts?.accounts ?? {}).find(
+    (a) => Number(a.credential) === credential,
+  );
+  if (entry?.address)
+    return { address: entry.address, source: 'config/concordium-testnet-accounts.json' };
+  if (credential === 0) {
+    return { address: readRegistryConfig().ownerAccount, source: 'config/concordium-agents.json' };
+  }
+  throw new Error(
+    `credential ${credential} has no known account; set PENNY_X402_PAYER or run the provisioning script`,
+  );
+}
+
+/**
+ * The signing key for CREDENTIAL, derived from the gitignored seed.
+ *
+ * getAccountSigningKey takes (identityProviderIndex, identityIndex,
+ * credentialCounter). Passing the credential number in the identity-index slot
+ * derives a key that does not match the deployed credential.
  *
  * Testnet only. Nothing here is ever logged: callers that need the key pass it
  * straight into a signer and never into a message.
@@ -49,8 +116,8 @@ export function loadSigner() {
   const seed = readFileSync(seedPath, 'utf8').trim();
   return import('@concordium/web-sdk').then((sdk) => {
     const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
-    const keyHex = wallet.getAccountSigningKey(0, 0, 0).toString('hex');
-    return { signer: sdk.buildBasicAccountSigner(keyHex), sdk };
+    const keyHex = wallet.getAccountSigningKey(0, 0, CREDENTIAL).toString('hex');
+    return { signer: sdk.buildBasicAccountSigner(keyHex), sdk, credential: CREDENTIAL };
   });
 }
 

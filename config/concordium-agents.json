@@ -2,6 +2,9 @@
   "network": "testnet",
   "chainId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
   "ownerAccount": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+  "passport": {
+    "baseUrl": "https://penny-passport.vercel.app"
+  },
   "contracts": {
     "cis8004": "12802.0",
     "cis8": "12801.0"

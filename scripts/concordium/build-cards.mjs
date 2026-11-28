@@ -12,9 +12,24 @@ import { join } from 'node:path';
 
 const MCP = 'https://agent-registry-mcp.concordium.com';
 const REPO = 'https://github.com/tobi-techy/PENNY';
-const BASE_URL =
-  process.env.CONCORDIUM_CARD_BASE_URL ?? 'https://nonunified-melda-inflexionally.ngrok-free.dev';
-const STATE_FILE = join(process.cwd(), '.concordium', 'state.json');
+// The card URL is part of the bytes pinned on chain, so the default host is the
+// one the config records as published, never a laptop tunnel that has expired.
+function publishedBaseUrl() {
+  try {
+    const cfg = JSON.parse(
+      readFileSync(join(process.cwd(), 'config', 'concordium-agents.json'), 'utf8'),
+    );
+    if (cfg.passport?.baseUrl) return cfg.passport.baseUrl;
+  } catch {
+    // Fall through to the error below: a missing config is not a host.
+  }
+  throw new Error(
+    'no card base URL: set CONCORDIUM_CARD_BASE_URL or record passport.baseUrl in config/concordium-agents.json',
+  );
+}
+const BASE_URL = process.env.CONCORDIUM_CARD_BASE_URL ?? publishedBaseUrl();
+const STATE_DIR = process.env.CONCORDIUM_STATE_DIR ?? join(process.cwd(), '.concordium');
+const STATE_FILE = join(STATE_DIR, 'state.json');
 
 const AGENTS = {
   penny: {
@@ -157,6 +172,27 @@ const AGENTS = {
       },
     ],
   },
+  buyer: {
+    name: 'Penny Testnet Buyer',
+    image: 'penny-idle.svg',
+    description:
+      'A buyer agent operated by the Penny crew on Concordium testnet. It holds a real CIS-8004 agent token and a Verified by Concordium badge, and it is the account that pays Guard for a review, so the payer in the payment demo is never the payee. This is our own test agent, not a customer.',
+    skills: [
+      {
+        id: 'pay-for-reviews',
+        name: 'Pay for a graded service',
+        description:
+          'Pay a selling agent in CCD on Concordium testnet through x402, capped per payment.',
+        tags: ['payments', 'x402', 'concordium'],
+      },
+      {
+        id: 'accept-badge-gate',
+        name: 'Be accepted by a badge gate',
+        description: 'Present a Verified by Concordium badge so a seller will trade with it.',
+        tags: ['identity'],
+      },
+    ],
+  },
 };
 
 async function mcpTool(name, args) {
@@ -199,7 +235,7 @@ for (const slug of slugs) {
     name: meta.name,
     description: meta.description,
     agent_uri: cardUrl,
-    owner_account: state.address,
+    owner_account: process.env.CONCORDIUM_CARD_OWNER ?? state.address,
     token_id: agent.tokenId,
     version: '1.0.0',
     documentation_url: REPO,
@@ -225,6 +261,9 @@ for (const slug of slugs) {
   const sha = createHash('sha256').update(bytes).digest('hex');
   agent.cardUrl = cardUrl;
   agent.cardSha = sha;
+  // A rebuilt card is a different hash, so any recorded pin now anchors the old
+  // bytes. Drop it and let `register.mjs pin` record the one that lands.
+  delete agent.pinTx;
   writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
   console.log(`${slug}\t${agent.tokenId}\t${sha}\t${cardUrl}`);
 }
