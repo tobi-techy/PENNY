@@ -113,7 +113,7 @@ Built in `services/x402/`, deliberately outside the Bun workspace so `@concordiu
 - A **paying client** that signs a sponsored transfer, enforces its own per-payment cap, and never broadcasts.
 - **`quote_agent_service` inside the conversation.** Penny asks a peer what it charges and says so in plain words, by doing the real 402 handshake. Read-only, so it is safe on any turn; gated by `X402_QUOTE` (default off) and offered only to Penny. Against the running seller it reports 0.5 CCD, paid to Guard's on-chain wallet, for "Guard reviews a plan, a contract, or a counterparty and returns a risk note."
 
-The seller is not deployed to a public URL, so there is nothing for a judge to `curl`. What exists is the code, the recorded 402 exchange in `docs/CONCORDIUM-AGENT-PAYMENTS.md`, and the run sheet in `docs/DEMO.md`.
+The seller is not deployed to a public URL, so there is nothing for a judge to `curl`. What exists is the code, the recorded 402 exchange in `docs/CONCORDIUM-AGENT-PAYMENTS.md`, and the run sheet in `docs/DEMO.md`. That payments document's blocker section is dated 16 November and predates the identity issued on 28 November; where the two disagree, this one is current.
 
 ### Settlement: pending
 
