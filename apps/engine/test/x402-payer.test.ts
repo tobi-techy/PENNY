@@ -2,8 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EnvSchema } from '../src/env.ts';
 import { createLogger } from '../src/lib/logger.ts';
 import {
+  childEnvFor,
+  INHERITED_ENV,
+  PAYER_ENV,
   type PayerDeps,
   parsePayerJson,
   type SpawnFn,
@@ -442,5 +446,58 @@ describe('reading the payer report', () => {
     expect(refused?.settled).toBe('no');
     expect(refused?.txHash).toBeNull();
     expect(refused?.reason).toBe('facilitator said no');
+  });
+});
+
+describe('the env contract for the payer child', () => {
+  test('is the exact list an operator has to set, and nothing else', () => {
+    expect(PAYER_ENV.map((e) => e.setting)).toEqual([
+      'X402_PAY',
+      'DRY_RUN',
+      'CONCORDIUM_NETWORK',
+      'X402_PAYER_SEED_PATH',
+      'X402_PAYER_ACCOUNT',
+      'X402_PAYER_CREDENTIAL',
+      'X402_MAX_CCD',
+      'X402_PAY_SCRIPT',
+    ]);
+    expect(PAYER_ENV.filter((e) => e.child).map((e) => e.child)).toEqual([
+      'PENNY_X402_NETWORK',
+      'PENNY_CONCORDIUM_SEED',
+      'PENNY_X402_PAYER',
+      'PENNY_X402_PAYER_CREDENTIAL',
+      'PENNY_X402_MAX_PER_PAYMENT',
+    ]);
+  });
+
+  test('every name the engine reads is one its schema accepts', () => {
+    for (const { setting } of PAYER_ENV) {
+      expect(Object.keys(EnvSchema.shape)).toContain(setting);
+    }
+  });
+
+  test('the child receives exactly the contract, and inherits nothing else', () => {
+    const d = deps();
+    const env = childEnvFor(
+      { ...d, payerAccount: '4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM' },
+      '250000',
+    );
+    const declared = new Set([
+      ...PAYER_ENV.flatMap((e) => (e.child ? [e.child] : [])),
+      ...INHERITED_ENV,
+    ]);
+    for (const key of Object.keys(env)) expect(declared.has(key)).toBe(true);
+    expect(env.PENNY_X402_MAX_PER_PAYMENT).toBe('250000');
+    expect(env.PENNY_X402_PAYER).toBe('4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM');
+  });
+
+  test('a press hands the child only declared names, too', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES, code: 0 });
+    await new X402Payer(deps({ spawn: f.spawnFn })).pay({ url: URL, amountAtomic: '250000' });
+    const declared = new Set([
+      ...PAYER_ENV.flatMap((e) => (e.child ? [e.child] : [])),
+      ...INHERITED_ENV,
+    ]);
+    for (const key of Object.keys(f.calls[0]?.env ?? {})) expect(declared.has(key)).toBe(true);
   });
 });

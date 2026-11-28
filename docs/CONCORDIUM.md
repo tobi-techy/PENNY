@@ -219,6 +219,33 @@ CONCORDIUM_NETWORK=testnet
 
 The owner seed and NEAR private key are ops-script only. They are not read by the engine.
 
+### Payside environment: the contract, in full
+
+Two sets of names meet at the approve press and they are not interchangeable. The engine reads plain
+`X402_*` (plus `DRY_RUN` and `CONCORDIUM_NETWORK`); the Node child it spawns reads `PENNY_X402_*` (plus
+`PENNY_CONCORDIUM_SEED`). Setting the child's names on the engine does nothing, and setting the engine's
+names on the child does nothing. The authoritative list is `PAYER_ENV` in
+`apps/engine/src/x402/payer.ts`, the child's environment is built from it, and
+`apps/engine/test/x402-payer.test.ts` fails if either half drifts. Every row is optional in the sense
+that the engine still boots; all of them must be right before a press can pay.
+
+| Engine reads | Child receives | Default when unset | A press shows instead of paying |
+| --- | --- | --- | --- |
+| `X402_PAY` | — (build switch) | `0` | `paying another agent needs X402_PAY=1 on this build` |
+| `DRY_RUN` | — (build switch) | `1` | `paying another agent needs DRY_RUN=0 on this build` |
+| `CONCORDIUM_NETWORK` | `PENNY_X402_NETWORK` | `testnet` | `paying another agent runs on testnet only…` |
+| `X402_PAYER_SEED_PATH` | `PENNY_CONCORDIUM_SEED` | none | `…needs X402_PAYER_SEED_PATH set, at a file that exists` |
+| `X402_PAYER_ACCOUNT` | `PENNY_X402_PAYER` | absent → the child's `config.ownerAccount` | n/a (the child refuses an account it cannot sign from) |
+| `X402_PAYER_CREDENTIAL` | `PENNY_X402_PAYER_CREDENTIAL` | `0` | nonzero is refused: the child signs with credential 0 and ignores the setting |
+| `X402_MAX_CCD` | `PENNY_X402_MAX_PER_PAYMENT` | `0.05` | `…needs X402_MAX_CCD set to a positive amount`, or `over the … CCD ceiling` |
+| `X402_PAY_SCRIPT` | — (the script to run) | `services/x402/src/pay.mjs` | `…needs the payer script at X402_PAY_SCRIPT, which is not there` |
+
+`PENNY_X402_MAX_PER_PAYMENT` is the amount on the card, not `X402_MAX_CCD`: the card is the
+authorisation, so `X402_MAX_CCD` only bounds what any card may ask for. The child also inherits `PATH`,
+`HOME`, `NODE_OPTIONS` and `NODE_EXTRA_CA_CERTS` unchanged, and nothing else — in particular no
+`SPECTRUM_*` secret and no other `PENNY_*` value. For the demo, `X402_MAX_CCD` has to be at least `0.5`,
+because that is what the seller quotes.
+
 ## 7. Agent Cards and passport pages
 
 Each card is one document valid as an ERC-8004 registration file and an A2A v1 Agent Card. Required fields:

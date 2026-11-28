@@ -79,6 +79,115 @@ export type PayerDeps = {
   spawn?: SpawnFn;
 };
 
+/**
+ * The env contract for a payment, in one place: every name this build reads to
+ * make a press payable, the name the child receives it as, what the engine
+ * assumes when it is unset, and what the person sees instead of a payment when
+ * it is missing or wrong.
+ *
+ * Two sets of names are easy to confuse, so they are stated together: the engine
+ * reads `X402_*` (plus `DRY_RUN` and `CONCORDIUM_NETWORK`), and the Node child in
+ * `services/x402` reads `PENNY_X402_*` (plus `PENNY_CONCORDIUM_SEED`). Nothing
+ * `PENNY_X402_*` is read on this side, and nothing `X402_*` is read on the child's.
+ * `test/x402-payer.test.ts` holds both halves: every name handed across the
+ * boundary is one of these rows, and every row is a setting the engine's schema
+ * actually accepts.
+ */
+export type PayerSetting = {
+  /** The name an operator sets on the engine. */
+  setting: string;
+  /** The name the child receives it as, or null when it never crosses the boundary. */
+  child: string | null;
+  /** What this build assumes when the name is unset. */
+  whenUnset: string;
+  /** What a press shows instead of paying when it is missing or wrong. */
+  whenWrong: string;
+};
+
+export const PAYER_ENV: readonly PayerSetting[] = [
+  {
+    setting: 'X402_PAY',
+    child: null,
+    whenUnset: '0',
+    whenWrong: 'paying another agent needs X402_PAY=1 on this build',
+  },
+  {
+    setting: 'DRY_RUN',
+    child: null,
+    whenUnset: '1',
+    whenWrong: 'paying another agent needs DRY_RUN=0 on this build',
+  },
+  {
+    setting: 'CONCORDIUM_NETWORK',
+    child: 'PENNY_X402_NETWORK',
+    whenUnset: 'testnet',
+    whenWrong: 'paying another agent runs on testnet only, and this build is on mainnet',
+  },
+  {
+    setting: 'X402_PAYER_SEED_PATH',
+    child: 'PENNY_CONCORDIUM_SEED',
+    whenUnset: 'nothing: no seed, so no payment',
+    whenWrong: 'paying another agent needs X402_PAYER_SEED_PATH set, at a file that exists',
+  },
+  {
+    setting: 'X402_PAYER_ACCOUNT',
+    child: 'PENNY_X402_PAYER',
+    whenUnset: 'absent, so the child pays from the registry owner account',
+    whenWrong: 'n/a: an account that cannot sign is refused by the child, not here',
+  },
+  {
+    setting: 'X402_PAYER_CREDENTIAL',
+    child: 'PENNY_X402_PAYER_CREDENTIAL',
+    whenUnset: '0',
+    whenWrong: 'paying another agent signs with credential 0: set X402_PAYER_CREDENTIAL=0',
+  },
+  {
+    setting: 'X402_MAX_CCD',
+    child: 'PENNY_X402_MAX_PER_PAYMENT',
+    whenUnset: '0.05',
+    whenWrong: 'paying another agent needs X402_MAX_CCD set to a positive amount',
+  },
+  {
+    setting: 'X402_PAY_SCRIPT',
+    child: null,
+    whenUnset: 'services/x402/src/pay.mjs',
+    whenWrong: 'paying another agent needs the payer script at X402_PAY_SCRIPT, which is not there',
+  },
+];
+
+/** The engine's own variables the child inherits, unchanged and unprefixed by us. */
+export const INHERITED_ENV = ['PATH', 'HOME', 'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS'] as const;
+
+function childName(setting: string): string {
+  const entry = PAYER_ENV.find((e) => e.setting === setting);
+  if (!entry?.child) throw new Error(`no child variable for ${setting}`);
+  return entry.child;
+}
+
+/**
+ * Exactly what the child gets. Built from `PAYER_ENV` rather than from literals,
+ * so the published contract and the spawned environment cannot disagree. `cap` is
+ * the amount on the card, which is what `X402_MAX_CCD` bounds and what the child
+ * enforces.
+ */
+export function childEnvFor(
+  d: Pick<PayerDeps, 'seedPath' | 'network' | 'credential' | 'payerAccount' | 'env'>,
+  cap: string,
+): Record<string, string> {
+  const childEnv: Record<string, string> = {
+    [childName('X402_PAYER_SEED_PATH')]: d.seedPath ?? '',
+    [childName('CONCORDIUM_NETWORK')]: d.network,
+    [childName('X402_MAX_CCD')]: cap,
+    [childName('X402_PAYER_CREDENTIAL')]: d.credential,
+  };
+  if (d.payerAccount) childEnv[childName('X402_PAYER_ACCOUNT')] = d.payerAccount;
+  for (const key of INHERITED_ENV) {
+    const v = d.env[key];
+    if (v !== undefined) childEnv[key] = v;
+  }
+  return childEnv;
+}
+
 const TIMEOUT_MS = 120_000;
 /** Caps on child output, so a chatty failure cannot fill memory. */
 const OUTPUT_CAP = 200_000;
@@ -286,17 +395,7 @@ export class X402Payer {
     // between quote and pay cannot cost more than the approve press agreed to.
     const cap = input.amountAtomic;
 
-    const childEnv: Record<string, string> = {
-      PENNY_CONCORDIUM_SEED: this.d.seedPath ?? '',
-      PENNY_X402_NETWORK: this.d.network,
-      PENNY_X402_MAX_PER_PAYMENT: cap,
-      PENNY_X402_PAYER_CREDENTIAL: this.d.credential,
-    };
-    if (this.d.payerAccount) childEnv.PENNY_X402_PAYER = this.d.payerAccount;
-    for (const key of ['PATH', 'HOME', 'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS']) {
-      const v = this.d.env[key];
-      if (v !== undefined) childEnv[key] = v;
-    }
+    const childEnv = childEnvFor(this.d, cap);
 
     const spawnFn = this.d.spawn ?? (spawn as unknown as SpawnFn);
     const timeoutMs = this.d.timeoutMs ?? TIMEOUT_MS;
