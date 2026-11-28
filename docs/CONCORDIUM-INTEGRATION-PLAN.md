@@ -15,7 +15,9 @@ Done and verified on testnet:
 - `verify_agent` tool wired into the engine, off by default, 7 tests.
 - Passport routes at `/agents`, `/agents/:slug`, `/agents/:slug/agent-card.json`, `/agents/:slug/card.png`, `/.well-known/agent-card.json`, 10 tests.
 
-**The badges are currently reading invalid.** Not a contract problem: the pinned cards point at a temporary ngrok tunnel that has died. Every card URL returns 404, so the registry correctly reports `card_fetched: false` and `hash_matches_on_chain: false`. This is the single most urgent fix.
+**Badge status: resolved.** On 16 November 2026 the badges were reading invalid, and it was not a contract problem: the pinned cards pointed at a temporary ngrok tunnel that had died, so every card URL returned 404 and the registry correctly reported `card_fetched: false` and `hash_matches_on_chain: false`.
+
+Re-fetched on **28 November 2026**: all four `check-badge` calls return `badge_valid: true` with `issues: []` and every sub-check true (`on_chain_agent_found`, `status_active`, `hash_matches_on_chain`, `owner_matches`, `contracts_match`, `verification_present`, `verify_url_matches`), and the four served card files hash to exactly the pinned `cardSha256` values in `config/concordium-agents.json`. The cards live at `https://penny-passport.vercel.app/agents/<slug>/agent-card.json`.
 
 ## The one structural risk
 
