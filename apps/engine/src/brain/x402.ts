@@ -168,8 +168,10 @@ export async function quoteService(
 // Guard -> approval card -> NEP-366 delegate action, and x402 has no plan kind
 // in that model yet. Routing a spend around Guard to make a demo work would
 // quietly break the rule that the model never moves money, so the paying half
-// waits for a proper `x402` MoneyPlan rather than a shortcut here.
+// lives on the approval-card press instead: x402/payer.ts, reached only from
+// cards/actions.ts `payQuoted` when a `pay` button is pressed.
 //
-// It is also still blocked downstream: settlement is refused with
-// `sponsor_as_sender` until testnet has three distinct accounts. See
-// docs/CONCORDIUM-AGENT-PAYMENTS.md.
+// Settlement itself is not blocked. Two testnet transfers have finalized with
+// the fee paid by a sponsor distinct from payer and payee: d46d701a..., from
+// `services/x402` paying the endpoint directly, and 2f264730..., from that
+// press. See docs/CONCORDIUM-AGENT-PAYMENTS.md and docs/CONCORDIUM.md.
