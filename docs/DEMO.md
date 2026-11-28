@@ -115,17 +115,19 @@ Paste that explorer URL into the browser and hold on the transaction. Say: *"Pen
 
 Then, plainly: *"The approve-and-pay path inside the thread is being wired now; this is the same client it will call."*
 
-**What Beat 4 needs, and why it does not work today.** x402 rule 9 requires the sponsor to be neither payer nor payee, and right now one account is all three — hence `sponsor_as_sender`. Three distinct funded testnet accounts are needed:
+**What Beat 4 needs.** x402 rule 9 requires the sponsor to be neither payer nor payee, and one account cannot fill all three roles — hence `sponsor_as_sender`. Three distinct funded testnet accounts are needed:
 
 | Role | Account | Env |
 | --- | --- | --- |
 | Sponsor (pays the fee only) | owner account (already funded) | `PENNY_X402_SPONSOR` (defaults to owner) |
-| Payer (holds the 0.5 CCD price) | a second account that owns a registered, badged agent | `PENNY_X402_PAYER` + `PENNY_CONCORDIUM_SEED` |
+| Payer (holds the 0.5 CCD price) | `3faPuks7dMxN919mMg3jDV9GtvrGVtbinKq6eY4fPEsx8vKqPb`, second credential `3MxMB6HaGny687kLWy9AjbUQ2QYPUYDxnMu5uPEE2ozyRuhvG6` | `PENNY_X402_PAYER` + `PENNY_CONCORDIUM_SEED` |
 | Payee (receives the 0.5 CCD) | a third account | `PENNY_X402_PAY_TO`, or re-point Guard's on-chain `agentWallet` |
 
-The payer is not just funded. Guard's gate calls `check_account_badges(owner_account)` and lets the request through only if an agent owned by that account has `badge_valid === true` (`payerHasBadge` in `services/x402/src/server.mjs`), so the payer needs its own owner account, its own pinned card and a passing verification. A funded key with no registered agent films the 403 from Beat 3, not a payment.
+The payer is not just funded. Guard's gate calls `check_account_badges(owner_account)` and lets the request through only if an agent owned by that account has `badge_valid === true` (`payerHasBadge`, `services/x402/src/server.mjs:94`), so the payer needs its own pinned card and a passing verification. A funded key with no registered agent films the 403 from Beat 3, not a payment.
 
-That is the piece nothing in this repo can currently produce. `scripts/concordium/register.mjs` pins testnet `ipIdentity 0` for identity issuance, and the 16 November attempt logged in `docs/CONCORDIUM-AGENT-PAYMENTS.md` failed on every route: provider unreachable, `extra --cred` rejected by the node, the two live providers needing onboarding. Until a second identity exists, Beat 4 cannot be recorded honestly — cut it and say in Beat 5 what is still pending.
+**The second identity exists.** On 28 November a fresh testnet identity was issued against `ipIdentity 0` and two credentials deployed from it: `3faPuks7…` (credential deployment `d06d45d5225f77af2904e2b8291d7dd8593bcd092c3660c367c0533599cb8fee`) and `3MxMB6Ha…` (`6c9f333acc0cbe276dc3e6b71939c06ef8c53861513ea32db30bd98ceddea4cb`), both funded in the same run. The account, key and balance problem is solved; the remaining work is registration, because a badged payer means a fifth agent whose owner account is the payer. That registration is the settlement thread's job and pre-flight step 7 checks it — the run sheet assumes it lands, and does not claim it already has.
+
+**Beat 4 has one gate: the settled transaction hash.** Film it when `pay.mjs` returns `HTTP 200` with `settled: yes` and an explorer URL whose transaction is finalised, and hold on that hash. If it does not, cut the beat and say in Beat 5 what is still pending. Nothing else gates it: if the payment does not land, Beat 1's badge and Beat 3's refusal still make the argument.
 
 Prefer re-pointing `agentWallet` on chain: it keeps "where to pay is read from the registry" true on camera. If you use `PENNY_X402_PAY_TO` instead, do not say `payTo` came from the registry in that take.
 
@@ -151,7 +153,7 @@ Nothing in this list happens for the first time on camera.
 4. **Seller.** `cd services/x402 && node --dns-result-order=ipv4first src/server.mjs` — logs `payTo …`, `price 500000 (atomic CCD)`, `network`, `facilitator http://localhost:4021`.
 5. **Everything remote still answers.** Fetch the four passport pages, the four card files and the four badge checks. Do not use an explorer page as the check: both CCDExplorer and CCDScan answer `200` for a transaction hash that does not exist, so the badge JSON is the only remote link whose content you can confirm. A dead link on camera is worse than a dropped beat.
 6. **Penny with `CONCORDIUM_VERIFY=on`** — restart after changing the variable, then run Beat 2's message once to confirm the wording.
-7. **A funded payer.** Check the payer's balance covers 0.5 CCD plus nothing else; the fee is the facilitator's.
+7. **A funded, badged payer.** Open the payer account on CCDScan and confirm the balance covers 0.5 CCD — do not film an unfunded account and do not take a provisioning report's word for the balance. Then confirm the fifth agent's badge JSON resolves with `"badge_valid": true` and that its owner account is the payer (`3faPuks7…`, or `3MxMB6Ha…` if that credential holds the agent). One funded account can serve both API calls; the fee is the facilitator's.
 8. **Two dry runs, end to end, timed.** Run one: all six beats, stopwatch, note where you ran long. Run two: identical to the take, in the same window and the same tab order.
 
 ## Recording recipe

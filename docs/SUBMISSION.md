@@ -117,7 +117,7 @@ The seller is not deployed to a public URL, so there is nothing for a judge to `
 
 ### Settlement: pending
 
-No agent-to-agent payment has settled yet, so we do not claim one. The last observed failure was x402 rule 9, `sponsor_as_sender`: the sponsor must be neither payer nor payee, and the testnet setup had one account acting as all three. Closing it needs three distinct funded accounts — a provisioning task, not a design change. The run sheet in `docs/DEMO.md` names the exact environment for it.
+No agent-to-agent payment has settled yet, so we do not claim one. The last observed failure was x402 rule 9, `sponsor_as_sender`: the sponsor must be neither payer nor payee, and the testnet setup had one account acting as all three. Closing it needs three distinct funded accounts, and on 28 November two of them arrived: a fresh testnet identity was issued against `ipIdentity 0` and two payer credentials deployed from it ([`d06d45d5`](https://ccdexplorer.io/testnet/transaction/d06d45d5225f77af2904e2b8291d7dd8593bcd092c3660c367c0533599cb8fee), [`6c9f333a`](https://ccdexplorer.io/testnet/transaction/6c9f333acc0cbe276dc3e6b71939c06ef8c53861513ea32db30bd98ceddea4cb)). What is still missing is registration: the payer must own a badged agent, because `payerHasBadge` (`services/x402/src/server.mjs:94`) gates on `check_account_badges(owner_account)`. The run sheet in `docs/DEMO.md` names the exact environment, and its Beat 4 gates on the settled hash alone.
 
 <!-- SETTLEMENT-SLOT: replace this block with the settled transaction, then delete this note. -->
 
@@ -143,9 +143,9 @@ Paying from inside the conversation is deliberately **not** wired. Every money m
 Production means one mainnet owner account created with a production Concordium identity provider, the same four cards pinned to mainnet `<10082,0>`, and `<10081,0>` for the key binding. Concretely:
 
 1. **Mainnet registration run.** The scripts are parameterised by network; this is an ops run, not new code.
-2. **Owner key management.** The owner key is currently derived from a local seed file with `0600` permissions. Production needs an HSM or managed signer, with rotation. The registration scripts take only signatures, so the operator key never has to live on the signing machine.
+2. **Owner key management.** The owner key is currently derived from a local seed file with `0600` permissions, and the registration scripts hold it and sign with it — `loadSeed()` reads the seed (`scripts/concordium/register.mjs:50`), `ConcordiumHdWallet.fromHex` derives keys from it (`:441`), and `sdk.signTransaction` signs in-process (`:147`). Production needs an HSM or managed signer with rotation, and a signatures-only interface so the operator key never lives on the signing machine. The registry's `build_*` MCP tools return unsigned payloads, so that boundary is a wiring change; it is not in place today.
 3. **Resolver monitoring.** Badge checks sit in a payment path. The refuse-on-failure policy is implemented; it needs alerting.
-4. **Three-account provisioning**, then a real settled agent-to-agent payment with the hash in §6.
+4. **A badged payer.** The two payer credentials exist; the fifth agent registration does not. Then a real settled agent-to-agent payment with the hash in §6.
 5. **A policy that blocks false badge claims.** A badge proves control of an owner account, not good behaviour. Penny must refuse a counterparty whose badge does not resolve, and say why.
 
 On money: NEAR stays the settlement rail and no user funds or keys move to Concordium. Concordium carries identity, the cross-chain binding, and payment between agents for services.
