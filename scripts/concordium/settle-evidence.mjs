@@ -207,6 +207,18 @@ evidence.checks.refusalRefused =
 const r = evidence.balances.refusalDelta;
 evidence.checks.refusalMovedNothing = Object.values(r).every((v) => v === '0');
 
+// The press record in this file is not produced here: it comes from a run of the
+// engine's press route on the trust-surface tree. Carry it forward so a
+// regeneration of the settlement capture does not delete the only evidence it has.
+const carried = (() => {
+  try {
+    return JSON.parse(readFileSync(OUT, 'utf8')).guardPress;
+  } catch {
+    return undefined;
+  }
+})();
+if (carried) evidence.guardPress = carried;
+
 writeFileSync(OUT, `${JSON.stringify(evidence, null, 2)}\n`);
 console.log(`\nwrote ${OUT}`);
 console.log('checks', evidence.checks);

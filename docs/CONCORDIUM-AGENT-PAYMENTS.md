@@ -120,7 +120,7 @@ The failure mode is a bolted-on payment demo that a judge reads as decorative �
 
 ## Build status, 28 Nov 2026
 
-Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on. Provisioning is `scripts/concordium/provision-testnet.mjs`. The numbers below are written by `scripts/concordium/settle-evidence.mjs` against the live stack and checked into `docs/x402-settlement-evidence.json`.
+Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on. Provisioning is `scripts/concordium/provision-testnet.mjs`. The settlement numbers below are written by `scripts/concordium/settle-evidence.mjs` against the live stack and checked into `docs/x402-settlement-evidence.json`, beside a `guardPress` record that script carries forward untouched: that one was written by hand from a press run, and nothing in the repo reproduces it.
 
 | Piece | State |
 | --- | --- |
@@ -129,7 +129,7 @@ Built in `services/x402/`, outside the Bun workspace so it can carry `@concordiu
 | Self-hosted facilitator (`src/facilitator.mjs`) | Working: settles, and refuses to start unless the sponsor address is the account its seed actually controls |
 | Badge-gated seller (`src/server.mjs`) | Working: `payTo` resolved from the registry, 403 `verified_badge_required` for an unbadged payer |
 | Paying agent (`src/pay.mjs`) | Working: settles a sponsored transfer and prints one JSON object with a chain-read receipt |
-| Penny engine tool | Working: Guard's price is read in the conversation, and a press on the quote card pays — `2f264730…`, see below |
+| Penny engine tool | Working on PR #28 (trust-surface branch), not in this branch: Guard's price is read in the conversation, and a press on the quote card pays — `2f264730…`, see below |
 | Guard's card `x402Support` | Still `false`. Flipping it needs a re-pin of Guard's card, and Guard's token is owned by an account this state directory cannot sign for |
 
 ### The three accounts
