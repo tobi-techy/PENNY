@@ -24,6 +24,7 @@ import { getExplorerTxUrl } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
+import { gatedFetch, PayeeRefused } from './payee-gate.mjs';
 import { atomicAmount, exceedsCap } from './quote.mjs';
 import { receiptOf } from './receipt.mjs';
 import { readBadge } from './registry.mjs';
@@ -159,37 +160,16 @@ if (result.payee && result.payee === payer.address) {
   process.exit(2);
 }
 
-// The payee-side gate, read fresh on this payment and never cached: the seller
-// refuses an unbadged buyer, and the buyer refuses to sign for an address the
-// registry does not carry a live badge for. This is the check that a hand-run
-// `node src/pay.mjs <url>` used to skip, because the engine does it on its own side
-// of the boundary and a bare invocation has no engine above it.
-if (!result.payee) {
-  result.error = 'payee_missing: the 402 named no payTo, so there is no address to verify or pay';
-  note(result.error);
-  emit(result, 2);
-  process.exit(2);
-}
+// The payee-side gate. It wraps the fetch the scheme uses rather than checking the
+// quote above, because the payment is a second request: a seller can answer the first
+// with one payTo and the second with another, and the signature follows the second.
+// Verifying inside the fetch makes the checked payee and the signed payee one quote.
+let payeeBadge = null;
+const verifiedFetch = gatedFetch(fetch, async (target) => (payeeBadge = await readBadge(target)), {
+  network: NETWORK,
+});
 
-const payeeBadge = await readBadge({ account: result.payee });
-result.payeeBadge = {
-  state: payeeBadge.state,
-  why: payeeBadge.why,
-  badge: payeeBadge.badge,
-  agent: payeeBadge.agent,
-  checkedAt: payeeBadge.checkedAt,
-};
-if (payeeBadge.state !== 'valid') {
-  result.error = `payee_unbadged: ${result.payee} is not a badged Concordium agent on ${NETWORK} (state: ${payeeBadge.state}, reason: ${payeeBadge.why})`;
-  note(result.error);
-  emit(result, 2);
-  process.exit(2);
-}
-note(
-  `payee badge: ${payeeBadge.badge} valid for ${payeeBadge.agent?.slug ?? result.payee} (read ${payeeBadge.checkedAt})`,
-);
-
-const payFetch = wrapFetchWithPaymentFromConfig(fetch, {
+const payFetch = wrapFetchWithPaymentFromConfig(verifiedFetch, {
   schemes: [
     {
       network,
@@ -208,9 +188,40 @@ let response;
 try {
   response = await payFetch(url);
 } catch (e) {
+  if (e instanceof PayeeRefused) {
+    result.payeeBadge = e.badge
+      ? {
+          state: e.badge.state,
+          why: e.badge.why,
+          badge: e.badge.badge,
+          agent: e.badge.agent,
+          checkedAt: e.badge.checkedAt,
+        }
+      : null;
+    result.error = e.message;
+    note(result.error);
+    emit(result, 2);
+    process.exit(2);
+  }
   result.error = `payment failed: ${e.message}`;
   emit(result, 1);
   process.exit(1);
+}
+
+// The gate reads the payee on the quote that is actually signed, so a seller that
+// rotated its address between the quote and the payment is recorded at the address
+// the money went to, not the one the first 402 named.
+if (payeeBadge) {
+  result.payeeBadge = {
+    state: payeeBadge.state,
+    why: payeeBadge.why,
+    badge: payeeBadge.badge,
+    agent: payeeBadge.agent,
+    checkedAt: payeeBadge.checkedAt,
+  };
+  note(
+    `payee badge: ${payeeBadge.badge} valid for ${payeeBadge.agent?.slug ?? result.payee} (read ${payeeBadge.checkedAt})`,
+  );
 }
 
 const body = await response.text();

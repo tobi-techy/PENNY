@@ -210,7 +210,8 @@ async function stageAccounts() {
     `  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_X402_PAYER_CREDENTIAL=2`,
   );
   log('');
-  log('the engine reads these, and needs all three switches to agree before it can pay:');
+  log('the engine on penn-3-trust-surface (#28), not this branch, reads these, and');
+  log('needs all three switches to agree before a press can pay:');
   log('  X402_PAY=1');
   log(
     '  DRY_RUN=0                          # the engine-wide switch: it stops simulating, not just x402',
@@ -221,8 +222,9 @@ async function stageAccounts() {
   log(`  X402_PAYER_ACCOUNT=${accounts.accounts.payer.address}`);
   log('  X402_MAX_CCD=1                     # Guard quotes 0.5 CCD; the ceiling must cover it');
   log('');
-  log('it spawns pay.mjs with the same values in PENNY_ form, and the approved card');
-  log('amount as the child cap. To run the buyer by hand, set them yourself:');
+  log('that engine spawns pay.mjs with the same values in PENNY_ form, and the');
+  log('approved card amount as the child cap. The child lives here, so to run the');
+  log('buyer by hand on this branch, set the PENNY_ block yourself:');
   log(`  PENNY_CONCORDIUM_SEED=${seedPath}`);
   log(`  PENNY_X402_PAYER=${accounts.accounts.payer.address}`);
   log('  PENNY_X402_PAYER_CREDENTIAL=1');

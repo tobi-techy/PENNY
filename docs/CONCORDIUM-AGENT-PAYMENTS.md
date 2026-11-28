@@ -201,11 +201,14 @@ const badge = await readBadge({ account: '3ewJ…' }); // or { tokenId: 1170 }, 
 registry did not answer" are different facts, and a buyer refusing to pay has to be
 able to print which one it hit.
 
-The buyer uses it before it signs. `pay.mjs` reads the payee's badge fresh on every
-payment and refuses when `state !== 'valid'`, so a hand-run
-`node services/x402/src/pay.mjs <url>` cannot sign for an address the registry does
-not carry a live badge for — the check the engine does on its own side of the
-boundary, now also inside the child:
+The buyer uses it before it signs. `pay.mjs` wraps the fetch the payment scheme uses
+(`services/x402/src/payee-gate.mjs`), so every 402 that the scheme is about to sign is
+verified first and refused when `state !== 'valid'`. It is deliberately not a check on
+the earlier quote: a payment is a second request, and a seller can answer the first
+with one `payTo` and the second with another, so verifying the quote would guard a
+different address than the key signs for. A hand-run
+`node services/x402/src/pay.mjs <url>` therefore cannot sign for an address the
+registry does not carry a live badge for:
 
 ```
 payee_unbadged: 3dYGZ9… is not a badged Concordium agent on testnet (state: invalid, reason: not in the registry)
@@ -286,11 +289,17 @@ so a fresh state directory never inherits a previous proof's sponsor.
 ### The engine's side: two blocks, one contract
 
 A press on a quote card moves CCD, and the payment itself is signed by the Node buyer
-in `services/x402`. That makes the settings two layers, and both are real:
+in `services/x402`. That makes the settings two layers, and both are real.
 
-The engine reads `X402_*` (`apps/engine/src/env.ts:125-144`). Seven lines, and all
-three switches — `X402_PAY=1`, `DRY_RUN=0`, `CONCORDIUM_NETWORK=testnet` — have to
-agree before a press can sign:
+One scope note, because this branch has only the lower layer. The engine wiring —
+`apps/engine/src/env.ts`, `apps/engine/src/x402/payer.ts` and the press route that
+calls them — is on the `penn-3-trust-surface` branch (PR #28), which this branch does
+not contain. Everything below about what the engine reads and spawns describes that
+branch; everything in `services/x402` is here. Until #28 lands, running the buyer by
+hand uses the `PENNY_` block further down, and nothing in this branch reads `X402_*`.
+
+That engine reads `X402_*`. Seven lines, and all three switches — `X402_PAY=1`,
+`DRY_RUN=0`, `CONCORDIUM_NETWORK=testnet` — have to agree before a press can sign:
 
 ```bash
 X402_PAY=1
@@ -308,8 +317,9 @@ ceiling to cover it, and a quote over it is refused before anything is signed. B
 with `X402_PAY=1` and a missing setting is a startup failure naming the line to
 change, not a stub that looks like it worked.
 
-The engine then spawns `pay.mjs` and translates, passing only what the child needs
-(`apps/engine/src/x402/payer.ts:289-295`): the seed path becomes
+That engine then spawns `pay.mjs` and translates, passing only what the child needs
+(it builds the child's environment from a single `PAYER_ENV` table so the two sides
+cannot drift): the seed path becomes
 `PENNY_CONCORDIUM_SEED`, the credential `PENNY_X402_PAYER_CREDENTIAL`, the account
 `PENNY_X402_PAYER`, the network `PENNY_X402_NETWORK`, and — the one that matters —
 the amount printed on the card you approved becomes `PENNY_X402_MAX_PER_PAYMENT`. The
