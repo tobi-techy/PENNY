@@ -4,8 +4,15 @@
 // The facilitator is the piece that makes agent payments possible without the
 // paying agent holding CCD for fees: it verifies the sender-signed sponsored
 // transfer against x402's nine rules, adds its own sponsor signature, submits,
-// and waits for finalisation. It can only ever sponsor the exact transfer it was
-// asked to sponsor, so a malicious client cannot redirect it.
+// and waits for finalisation.
+//
+// Sponsoring is a fee paid by us, so the terms it sponsors are not the caller's
+// to choose. x402's contract carries `paymentRequirements` in the request body,
+// which would otherwise let anyone post a transfer to their own address and have
+// this process pay for it. So every /verify and /settle is checked first against
+// the terms the seller publishes on its unpaid 402 (PENNY_X402_SELLER_URL), and a
+// requirement that differs in scheme, network, asset, amount or payTo is refused
+// without touching the chain. See src/quote.mjs.
 //
 // We run it ourselves rather than depending on someone else's endpoint. The
 // independent testnet facilitator referenced in x402 discussion answered 404 on
@@ -26,15 +33,39 @@ import {
 import { ExactConcordiumScheme } from '@x402/concordium/exact/facilitator';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { Hono } from 'hono';
-import { CAIP2, GRPC, loadSigner, log, NETWORK, readRegistryConfig } from './shared.mjs';
+import { fetchPublished, matchIssued } from './quote.mjs';
+import {
+  accountForCredential,
+  CAIP2,
+  GRPC,
+  loadSigner,
+  log,
+  NETWORK,
+  readRegistryConfig,
+} from './shared.mjs';
 
 const PORT = Number(process.env.PENNY_X402_FACILITATOR_PORT ?? 4021);
+
+// The paid resource whose published 402 is the source of truth for the terms we
+// sponsor. Same default the buyer and seller use.
+const PAID_RESOURCE = process.env.PENNY_X402_SELLER_URL ?? 'http://localhost:4020/guard/review';
 
 const config = readRegistryConfig();
 const sponsor = process.env.PENNY_X402_SPONSOR ?? config.ownerAccount;
 const network = NETWORK === 'mainnet' ? CAIP2.mainnet : CONCORDIUM_TESTNET_CAIP2;
 
-const { signer: accountSigner } = await loadSigner();
+const { signer: accountSigner, credential } = await loadSigner();
+
+// The facilitator sponsors with the credential this process signs with, so a
+// mismatch here would submit an unsigned transfer and fail after the payer had
+// already committed to it. Fail at startup instead.
+const controlled = accountForCredential(credential).address;
+if (controlled !== sponsor) {
+  throw new Error(
+    `sponsor ${sponsor} is not the account credential ${credential} controls (${controlled}); ` +
+      'set PENNY_X402_PAYER_CREDENTIAL to the credential that owns the sponsor account',
+  );
+}
 const [host, port] = parseGrpcUrl(
   process.env.PENNY_X402_GRPC ?? GRPC[NETWORK] ?? getConcordiumGrpcUrl(network),
 );
@@ -79,10 +110,47 @@ app.get('/health', (c) =>
   }),
 );
 
+/**
+ * Is this requirement one the seller actually issued?
+ *
+ * Unreachable seller means no sponsorship: a facilitator that falls back to the
+ * caller's numbers when it cannot read the published ones is back to sponsoring
+ * anything. The checked object is the same shape for both routes, the route only
+ * picks the response envelope.
+ */
+async function checkIssued(body) {
+  let accepts;
+  try {
+    accepts = await fetchPublished(PAID_RESOURCE);
+  } catch (e) {
+    log('cannot read published terms:', e.message, '— refusing');
+    return { ok: false, reason: 'published_terms_unavailable', published: [] };
+  }
+  const match = matchIssued(body.paymentRequirements, accepts);
+  if (!match.ok) {
+    log(
+      'refused:',
+      match.reason,
+      'submitted',
+      match.submitted ?? '(incomplete)',
+      'published',
+      match.published.join(' '),
+    );
+  }
+  return match;
+}
+
 app.post('/verify', async (c) => {
   const body = await c.req.json().catch(() => null);
   if (!body?.paymentPayload || !body?.paymentRequirements) {
     return c.json({ isValid: false, invalidReason: 'malformed_request' }, 400);
+  }
+  const issued = await checkIssued(body);
+  if (!issued.ok) {
+    return c.json(
+      { isValid: false, invalidReason: issued.reason, published: issued.published },
+      402,
+    );
   }
   try {
     return c.json(await facilitator.verify(body.paymentPayload, body.paymentRequirements));
@@ -97,6 +165,10 @@ app.post('/settle', async (c) => {
   if (!body?.paymentPayload || !body?.paymentRequirements) {
     return c.json({ success: false, errorReason: 'malformed_request' }, 400);
   }
+  const issued = await checkIssued(body);
+  if (!issued.ok) {
+    return c.json({ success: false, errorReason: issued.reason, published: issued.published }, 402);
+  }
   try {
     return c.json(await facilitator.settle(body.paymentPayload, body.paymentRequirements));
   } catch (e) {
@@ -108,6 +180,7 @@ app.post('/settle', async (c) => {
 serve({ fetch: app.fetch, port: PORT }, () => {
   log(`facilitator on http://localhost:${PORT}`);
   log(`sponsor ${sponsor}, network ${network}`);
+  log(`sponsors only what this resource publishes: ${PAID_RESOURCE}`);
   for (const kind of facilitator.getSupported().kinds) {
     log('supports', kind.scheme, kind.network, JSON.stringify(kind.extra ?? {}));
   }
