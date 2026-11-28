@@ -164,6 +164,13 @@ if (result.payee && result.payee === payer.address) {
 // quote above, because the payment is a second request: a seller can answer the first
 // with one payTo and the second with another, and the signature follows the second.
 // Verifying inside the fetch makes the checked payee and the signed payee one quote.
+const publicBadge = (badge) => ({
+  state: badge.state,
+  why: badge.why,
+  badge: badge.badge,
+  agent: badge.agent,
+  checkedAt: badge.checkedAt,
+});
 const badgeByPayee = new Map();
 const verifiedFetch = gatedFetch(
   fetch,
@@ -195,15 +202,7 @@ try {
   response = await payFetch(url);
 } catch (e) {
   if (e instanceof PayeeRefused) {
-    result.payeeBadge = e.badge
-      ? {
-          state: e.badge.state,
-          why: e.badge.why,
-          badge: e.badge.badge,
-          agent: e.badge.agent,
-          checkedAt: e.badge.checkedAt,
-        }
-      : null;
+    result.payeeBadge = e.badge ? publicBadge(e.badge) : null;
     result.error = e.message;
     note(result.error);
     emit(result, 2);
@@ -212,26 +211,6 @@ try {
   result.error = `payment failed: ${e.message}`;
   emit(result, 1);
   process.exit(1);
-}
-
-// The gate reads the payee on the quote that is actually signed, so a seller that
-// rotated its address between the quote and the payment is recorded at the address
-// the money went to, not the one the first 402 named.
-// The gate verifies every requirement the scheme could have signed, so read the one
-// that belongs to the address the money actually went to.
-const payeeBadge =
-  (result.payee && badgeByPayee.get(result.payee)) ?? [...badgeByPayee.values()].at(-1) ?? null;
-if (payeeBadge) {
-  result.payeeBadge = {
-    state: payeeBadge.state,
-    why: payeeBadge.why,
-    badge: payeeBadge.badge,
-    agent: payeeBadge.agent,
-    checkedAt: payeeBadge.checkedAt,
-  };
-  note(
-    `payee badge: ${payeeBadge.badge} valid for ${payeeBadge.agent?.slug ?? result.payee} (read ${payeeBadge.checkedAt})`,
-  );
 }
 
 const body = await response.text();
@@ -284,6 +263,23 @@ if (result.transaction) {
     note(`receipt: ${result.receipt.error ?? 'unavailable'}`);
   }
 }
+
+// Record the badge of the address the money actually went to. The gate may have read
+// several payees from one 402, so a lookup that misses is reported as a miss rather
+// than answered with whichever badge happened to be read last.
+const paidBadge = result.payee ? badgeByPayee.get(result.payee) : undefined;
+if (paidBadge) {
+  result.payeeBadge = publicBadge(paidBadge);
+  note(
+    `payee badge: ${paidBadge.badge} valid for ${paidBadge.agent?.slug ?? result.payee} (read ${paidBadge.checkedAt})`,
+  );
+} else if (badgeByPayee.size) {
+  result.payeesRead = [...badgeByPayee.keys()];
+  note(
+    `payee badge: no read matches ${result.payee ?? 'the paid address'}; badges were read for ${result.payeesRead.join(', ')}`,
+  );
+}
+
 if (!JSON_MODE) console.log(JSON.stringify(result.response, null, 2));
 
 emit(result, result.ok && result.settled ? 0 : 1);
