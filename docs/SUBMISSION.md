@@ -126,7 +126,7 @@ The seller runs locally; there is no public URL for a judge to `curl`. What a ju
 
 Two x402 payments have settled on Concordium testnet, and the same endpoint refused an unbadged buyer at the same price without moving anything. Every figure below was read from chain state, not from our own logs.
 
-Same payer, same payee, same facilitator, two entry points. `d46d701a…` was made by `services/x402/src/pay.mjs` run as a script. `2f264730…` was made by the approve press on a drawn card: the card came from the live 402, the press re-read the payee's badge and then spawned that same payer script. The recorded run drove the shipping press handler from `apps/engine/test/x402-live-press.test.ts`, with an in-memory transport standing in for iMessage — the one part of that run that is not the shipped path.
+Same payer, same payee, same facilitator, two entry points. `d46d701a…` was made by `services/x402/src/pay.mjs` run as a script. `2f264730…` was made by the approve press on a drawn card: the card came from the live 402, the press re-read the payee's badge and then spawned that same payer script. The recorded run drove the shipping press handler through a harness whose only unreal part was the message transport, an in-memory port standing in for iMessage. That harness is `apps/engine/scripts/x402-live-press.ts` on `penn-3-trust-surface`; the recorded run predates the commit that moved it there, which is why `guardPress.what` in the evidence still names its earlier `apps/engine/test/` path.
 
 | | Script entry (`pay.mjs`) | Press entry (approval card) |
 | --- | --- | --- |
