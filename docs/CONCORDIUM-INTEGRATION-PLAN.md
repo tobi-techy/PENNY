@@ -21,7 +21,7 @@ Done and verified on testnet:
 - Four Agent Cards built from the MCP builders, pinned, and verified `badge_valid: true` with zero issues (28 Nov 2026; the 16 Nov outage and its cause are recorded below).
 - `packages/concordium`: typed client, verdict mapping, 22 tests.
 - `verify_agent` tool wired into the engine, off by default, 7 tests.
-- Passport routes at `/agents`, `/agents/:slug`, `/agents/:slug/agent-card.json`, `/agents/:slug/card.png`, `/.well-known/agent-card.json`, 10 tests.
+- Passport routes at `/agents`, `/agents/:slug`, `/agents/:slug/agent-card.json`, `/agents/:slug/card.png`, `/.well-known/agent-card.json`, 12 tests.
 
 **Badge status: resolved.** On 16 November 2026 the badges were reading invalid, and it was not a contract problem: the pinned cards pointed at a temporary ngrok tunnel that had died, so every card URL returned 404 and the registry correctly reported `card_fetched: false` and `hash_matches_on_chain: false`.
 
