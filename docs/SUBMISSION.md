@@ -126,7 +126,7 @@ The seller runs locally; there is no public URL for a judge to `curl`. What a ju
 
 Two x402 payments have settled on Concordium testnet, and the same endpoint refused an unbadged buyer at the same price without moving anything. Every figure below was read from chain state, not from our own logs.
 
-Same payer, same payee, same facilitator, two entry points. `d46d701a…` was made by `services/x402/src/pay.mjs` run as a script. `2f264730…` was made from inside the conversation: Penny drew an approval card from the live 402, the operator pressed **Approve and pay 0.5 CCD**, and the press spawned that same payer script.
+Same payer, same payee, same facilitator, two entry points. `d46d701a…` was made by `services/x402/src/pay.mjs` run as a script. `2f264730…` was made by the approve press on a drawn card: the card came from the live 402, the press re-read the payee's badge and then spawned that same payer script. The recorded run drove the shipping press handler from `apps/engine/test/x402-live-press.test.ts`, with an in-memory transport standing in for iMessage — the one part of that run that is not the shipped path.
 
 | | Script entry (`pay.mjs`) | Press entry (approval card) |
 | --- | --- | --- |
@@ -189,7 +189,7 @@ On regulation: we do **not** claim EU AI Act compliance. Penny's append-only app
 
 ## 9. Honest limitations
 
-- The x402 payment loop is proven through settlement twice, with hashes in §6: once from `pay.mjs`, once through Guard's approve card. The press that produced the second hash ran from a local combination of PR #28 and PR #30 that was never pushed, so it is not reproducible from a merged tree yet; the `pay.mjs` path is.
+- The x402 payment loop is proven through settlement twice, with hashes in §6: once from `pay.mjs`, once through the approve press on a drawn card. The press that produced the second hash ran from a local combination of PR #28 and PR #30 that was never pushed, so it is not reproducible from a merged tree yet; the `pay.mjs` path is.
 - No user-facing money has ever moved through Concordium, and none will; that is deliberate.
 - The registry labels the bound key's scheme `solana-ed25519` because it is an ed25519 key. It is the same key shape NEAR uses; the namespace `near:testnet` is recorded on chain beside it so the binding cannot be misread.
 - Nothing here has been audited. Four agents and one owner account is a demonstration of the mechanism, not a fleet.
