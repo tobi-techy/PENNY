@@ -176,22 +176,39 @@ The badge check exists on both ends of the payment and is one function, in
 `services/x402/src/registry.mjs`, so the two ends cannot disagree about what a valid
 badge is.
 
-`readBadge` takes one selector and returns one flat result:
+`readBadge` takes one selector and returns the whole envelope, already mapped:
 
 ```js
-import { readBadge, badgeState } from './services/x402/src/registry.mjs';
+import { readBadge } from './services/x402/src/registry.mjs';
 
-const raw = await readBadge({ tokenId: 1170 }); // or { badge: 'JyP9…' } or { account: '3ewJ…' }
-const state = badgeState(raw, { subject, wallet, checkedAt: new Date().toISOString() });
+const badge = await readBadge({ account: '3ewJ…' }); // or { tokenId: 1170 }, or { badge: 'JyP9…' }
 // {
-//   valid: true,            // registry says valid AND ownerAccount is the subject AND the served card hashes to the pinned URI sha
-//   checkedAt: '…',
+//   state: 'valid',            // 'valid' | 'invalid' | 'unknown' — never a boolean
+//   why: 'ok',                 // 'ok' | 'not in the registry' | 'badge revoked' | 'registry did not answer'
+//   account: '3ewJ…',          // the account read, or the agent's chain owner
+//   agent: { slug, name },     // slug from the published card URI; name is null until something reads the card
+//   badge: 'JyP9…',            // the badge id, and only when state is 'valid'
+//   checkedAt: '…',            // ISO, stamped from the injected clock at the moment of the read
+//   valid: true,               // the boolean the server's gate branches on
 //   network: 'testnet',
-//   chainId: 'ccd:…',
-//   subject: { tokenId, badge, agentId, agentUri, agentWallet, ownerAccount, … },
-//   issues: [],             // every reason it is not valid, empty when it is
-//   registry: { … }         // the registry's own response, unmodified
+//   subject: { … },            // what was asked about, in detail
+//   issues: [],                // every reason it is not valid, empty when it is
+//   registry: { … }            // the registry's own answer, unmodified
 // }
+```
+
+`state` exists beside `valid` because "this account holds no agent token" and "the
+registry did not answer" are different facts, and a buyer refusing to pay has to be
+able to print which one it hit.
+
+The buyer uses it before it signs. `pay.mjs` reads the payee's badge fresh on every
+payment and refuses when `state !== 'valid'`, so a hand-run
+`node services/x402/src/pay.mjs <url>` cannot sign for an address the registry does
+not carry a live badge for — the check the engine does on its own side of the
+boundary, now also inside the child:
+
+```
+payee_unbadged: 3dYGZ9… is not a badged Concordium agent on testnet (state: invalid, reason: not in the registry)
 ```
 
 It never throws. A registry outage returns `valid: false` with `error` set and the

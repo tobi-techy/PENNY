@@ -26,6 +26,7 @@ import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
 import { atomicAmount, exceedsCap } from './quote.mjs';
 import { receiptOf } from './receipt.mjs';
+import { readBadge } from './registry.mjs';
 import { accountForCredential, CAIP2, loadSigner, NETWORK } from './shared.mjs';
 
 const JSON_MODE = process.argv.includes('--json') || process.env.PENNY_X402_JSON === '1';
@@ -75,6 +76,7 @@ const result = {
   network,
   payer: payer.address,
   payee: null,
+  payeeBadge: null,
   payerCredential: credential,
   error: null,
   response: null,
@@ -156,6 +158,36 @@ if (result.payee && result.payee === payer.address) {
   emit(result, 2);
   process.exit(2);
 }
+
+// The payee-side gate, read fresh on this payment and never cached: the seller
+// refuses an unbadged buyer, and the buyer refuses to sign for an address the
+// registry does not carry a live badge for. This is the check that a hand-run
+// `node src/pay.mjs <url>` used to skip, because the engine does it on its own side
+// of the boundary and a bare invocation has no engine above it.
+if (!result.payee) {
+  result.error = 'payee_missing: the 402 named no payTo, so there is no address to verify or pay';
+  note(result.error);
+  emit(result, 2);
+  process.exit(2);
+}
+
+const payeeBadge = await readBadge({ account: result.payee });
+result.payeeBadge = {
+  state: payeeBadge.state,
+  why: payeeBadge.why,
+  badge: payeeBadge.badge,
+  agent: payeeBadge.agent,
+  checkedAt: payeeBadge.checkedAt,
+};
+if (payeeBadge.state !== 'valid') {
+  result.error = `payee_unbadged: ${result.payee} is not a badged Concordium agent on ${NETWORK} (state: ${payeeBadge.state}, reason: ${payeeBadge.why})`;
+  note(result.error);
+  emit(result, 2);
+  process.exit(2);
+}
+note(
+  `payee badge: ${payeeBadge.badge} valid for ${payeeBadge.agent?.slug ?? result.payee} (read ${payeeBadge.checkedAt})`,
+);
 
 const payFetch = wrapFetchWithPaymentFromConfig(fetch, {
   schemes: [

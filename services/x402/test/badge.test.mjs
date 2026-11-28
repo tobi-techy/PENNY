@@ -10,7 +10,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { badgeState } from '../src/registry.mjs';
+import { agentOf, badgeState } from '../src/registry.mjs';
 
 const PAYER = '4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe';
 
@@ -99,4 +99,48 @@ test('a registry that cannot answer is invalid, not an exception', async () => {
   assert.equal(state.valid, false);
   assert.ok(state.error, 'the reason must travel with the refusal');
   assert.equal(state.registry, null);
+});
+
+test('the envelope carries the tri-state, not a boolean in disguise', () => {
+  // "not in the registry" and "the registry did not answer" are different facts,
+  // and a caller printing a refusal has to be able to say which one it hit.
+  const notRegistered = badgeState(UNBADGED_ACCOUNT, {
+    subject: { account: UNBADGED_ACCOUNT.account },
+  });
+  assert.equal(notRegistered.state, 'invalid');
+  assert.equal(notRegistered.why, 'not in the registry');
+  assert.equal(notRegistered.account, UNBADGED_ACCOUNT.account);
+  assert.equal(notRegistered.badge, null);
+
+  const ok = badgeState(BADGED_ACCOUNT, { subject: { account: PAYER } });
+  assert.equal(ok.state, 'valid');
+  assert.equal(ok.why, 'ok');
+});
+
+test('a valid agent read names the badge and its slug, and no name it does not have', () => {
+  const state = badgeState(GUARD_BADGE, { subject: { tokenId: '1170' } });
+  assert.equal(state.state, 'valid');
+  assert.equal(state.badge, 'JyP9WeDVZoYEmqQfdWWtd');
+  assert.deepEqual(state.agent, { slug: 'guard', name: null });
+  assert.equal(state.account, GUARD_BADGE.on_chain.owner_account);
+});
+
+test('the read is stamped from the injected clock, so a test pins it', async () => {
+  const { readBadge } = await import(`../src/registry.mjs?clock`);
+  process.env.PENNY_REGISTRY_MCP = 'http://127.0.0.1:1';
+  const state = await readBadge(
+    { account: PAYER },
+    { now: () => new Date('2026-11-28T20:00:00.000Z') },
+  );
+  assert.equal(state.checkedAt, '2026-11-28T20:00:00.000Z');
+  assert.equal(state.state, 'unknown');
+  assert.equal(state.why, 'registry did not answer');
+});
+
+test('a slug is read off the published card URI, and absent when there is no URI', () => {
+  assert.deepEqual(agentOf({ agent_uri: 'https://x/agents/guard/agent-card.json' }), {
+    slug: 'guard',
+    name: null,
+  });
+  assert.equal(agentOf({}), null);
 });

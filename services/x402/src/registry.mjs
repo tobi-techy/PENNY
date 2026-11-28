@@ -10,6 +10,12 @@
 // refusal can then show what was read instead of asserting a conclusion.
 //
 // `valid` is false when the registry cannot answer. Money decisions fail closed.
+//
+// The envelope carries both shapes on purpose: `valid` is the boolean the server
+// gates on, and `state`/`why` is the tri-state a caller prints, so neither side
+// has to interpret a boolean it did not make. `state` is never true/false, because
+// "the registry did not answer" is not the same fact as "this account has no badge"
+// and a caller guarding money must be able to say which one it hit.
 
 import { CAIP2, NETWORK } from './shared.mjs';
 
@@ -43,6 +49,21 @@ export async function mcpTool(name, args) {
 }
 
 /**
+ * The agent an answer is about, named the way a caller prints it.
+ *
+ * The registry publishes no name field: the slug is the last path segment of the
+ * published agent card URI, and `name` stays null until something reads the card.
+ * Returning the slug without inventing a name is what keeps a refusal honest.
+ */
+export function agentOf(raw) {
+  const uri = raw?.agent_uri ?? raw?.on_chain?.agent_uri ?? null;
+  const slug = typeof uri === 'string' ? (uri.match(/\/agents\/([^/]+)\//)?.[1] ?? null) : null;
+  const name = raw?.name ?? raw?.agent_name ?? null;
+  if (!slug && !name) return null;
+  return { slug, name };
+}
+
+/**
  * Map a registry answer to the shared envelope. Pure, so the mapping is testable
  * against a recorded response without a network.
  *
@@ -60,7 +81,20 @@ export function badgeState(
   const valid = accountRead
     ? Number(raw?.summary?.valid ?? raw?.valid_count ?? validAgents.length) > 0
     : raw?.badge_valid === true;
+  const firstValid = validAgents[0] ?? (accountRead ? null : raw);
+  const badge = accountRead
+    ? (firstValid?.token_address ?? null)
+    : (raw?.token_address ?? subject?.badge ?? null);
   return {
+    state: valid ? 'valid' : 'invalid',
+    why: valid
+      ? 'ok'
+      : accountRead && agents.length === 0
+        ? 'not in the registry'
+        : 'badge revoked',
+    account: accountRead ? subject.account : (raw?.on_chain?.owner_account ?? null),
+    agent: agentOf(firstValid),
+    badge: valid ? badge : null,
     valid,
     checkedAt,
     network: raw?.network ?? NETWORK,
@@ -100,15 +134,16 @@ export function badgeState(
  * `error`, because a reader that throws and a reader that returns false must take
  * the same branch at a call site guarding money.
  */
-export async function readBadge(target, { checkedAt } = {}) {
+export async function readBadge(target, { checkedAt, now = () => new Date() } = {}) {
   const account = target?.account;
+  const at = checkedAt ?? now().toISOString();
   try {
     if (account) {
       const raw = await mcpTool('check_account_badges', {
         network: NETWORK,
         owner_account: account,
       });
-      return badgeState(raw, { subject: { account }, checkedAt });
+      return badgeState(raw, { subject: { account }, checkedAt: at });
     }
     let badge = target?.badge ?? null;
     const tokenId = target?.tokenId != null ? String(target.tokenId) : null;
@@ -124,11 +159,16 @@ export async function readBadge(target, { checkedAt } = {}) {
       const agent = await mcpTool('agent_of', { network: NETWORK, token_id: Number(raw.token_id) });
       wallet = agent?.agent_wallet ?? null;
     }
-    return badgeState(raw, { subject: { tokenId, badge }, wallet, checkedAt });
+    return badgeState(raw, { subject: { tokenId, badge }, wallet, checkedAt: at });
   } catch (e) {
     return {
+      state: 'unknown',
+      why: 'registry did not answer',
+      account,
+      agent: null,
+      badge: null,
       valid: false,
-      checkedAt: checkedAt ?? new Date().toISOString(),
+      checkedAt: at,
       network: NETWORK,
       chainId: NETWORK === 'mainnet' ? CAIP2.mainnet : CAIP2.testnet,
       subject: account ? { kind: 'account', account } : { kind: 'agent', ...target },
