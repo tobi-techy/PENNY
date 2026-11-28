@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **proposal, not built.** Nothing in this document is implemented yet.
+Status: **built, and it settles.** One real x402 payment on Concordium testnet, paid by an agent, verified by a self-hosted facilitator, gated by a verified badge, with balances read back from chain before and after. The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
@@ -8,11 +8,11 @@ The hackathon judges on four things, and the first is the one that carries the m
 
 > **Depth of integration**: how meaningfully the project uses Concordium identity, the Agent Registry **and agent payments**.
 
-Penny currently has two of those three, deeply. Identity is four live badges. The Agent Registry is CIS-8004 registration, pinned Agent Cards, public passports, and a `verify_agent` tool inside the conversation. Agent payments: **none.** All money moves on NEAR.
+Penny currently has two of those three, deeply. Identity is four live badges. The Agent Registry is CIS-8004 registration, pinned Agent Cards, public passports, and a `verify_agent` tool inside the conversation. Agent payments: **none**, as of 16 Nov 2026. All money moves on NEAR.
 
 That strategic split was deliberate and is still right for the product. Face ID and NEP-366 delegate actions are what make Penny non-custodial, and no hackathon is a good reason to rebuild a working settlement rail. But the split leaves a visible hole against the stated rubric, and x402 appears in the brief three separate times, including as a core requirement: *"pay and get paid on its own."*
 
-This document proposes closing that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it.
+This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: one settled payment and one refused buyer, both read from chain state.
 
 ## What actually exists
 
@@ -85,21 +85,21 @@ Unchanged. User money — sending, splitting, bill pay — stays on NEAR with Fa
 
 These are the things that make this more than an afternoon, in order of annoyance.
 
-1. **web-sdk version collision.** The repo pins `@concordium/web-sdk@9.2.0`; `@x402/concordium` requires `^12.0.0`. Bumping the root pin risks the working registration scripts. Plan: put the payment service outside the Bun workspace (`services/x402/`, since workspaces are only `packages/*` and `apps/*`) with its own `node_modules` and its own web-sdk 12.
+1. **web-sdk version collision.** The repo pins `@concordium/web-sdk@9.2.0`; `@x402/concordium` requires `^12.0.0`. Bumping the root pin risks the working registration scripts. Handled by keeping the payment service outside the Bun workspace (`services/x402/`, since workspaces are only `packages/*` and `apps/*`) with its own `node_modules` and its own web-sdk 12. The 9.2.0 pin stays where it is, and both versions run side by side without arguing.
 2. **Bun cannot import the Concordium SDK.** Already known: the `bun` export condition points at TypeScript source. The existing registration scripts are `.mjs` on Node 24. The payment service inherits the same constraint: Node, not Bun.
 3. **Testnet CCD, not stablecoin, for the first cut.** PLT testnet tokens (`EURR`) require a manual issuance request to Concordium through a form. CCD needs only the faucet we already used. Sponsored transactions mean gas is not the issue; the asset is. Start with CCD and say so.
-4. **The facilitator needs a funded sponsor account.** The existing owner account works, and it already holds test CCD.
+4. **The facilitator needs a funded sponsor account.** The owner account works and already holds test CCD, but `exact` refuses a sponsor that is also the payer, so the working build uses a dedicated third credential as sponsor and lets the facilitator verify at boot that the seed it was given controls the address it advertises.
 5. **Deterministic finality means ~10s per settlement.** Fine for a server-side call, too slow to sit inside a chat turn without a progress state.
 
 ## Build order
 
 Each step is independently useful, so a partial build is still worth submitting.
 
-1. **Facilitator, self-hosted.** Small service, our owner account as sponsor. Prove it settles a CCD transfer on testnet. ~half a day.
-2. **One paid endpoint, badge-gated.** Guard's seller, with `payTo` resolved from the registry rather than configured. Prove the 402 → pay → 200 loop with `curl`. ~half a day.
+1. **Facilitator, self-hosted.** Done: `services/x402/src/facilitator.mjs`, with a dedicated sponsor account distinct from the payer. It settles a sponsored CCD transfer on testnet.
+2. **One paid endpoint, badge-gated.** Done: `services/x402/src/server.mjs`, `payTo` resolved from the registry, the 402 → pay → 200 loop proven with a chain-read receipt.
 3. **Penny as client.** A `risk: 'money'` tool in the engine, so it goes through Penny's existing approval path and appears in the conversation. ~a day.
 4. **Surface it.** `x402Support: true` on the Agent Card (it is currently `false`), the paid endpoint advertised in the card, and the settlement linked from the passport page. ~hours.
-5. **Set a real `agentWallet`.** Use CIS-8004 `setAgentWallet` with the 162-byte canonical signature so the payment address is a dedicated wallet rather than the owner account. This is the registry's own payment-routing primitive and it makes point 1 above real. ~half a day.
+5. **Set a real `agentWallet`.** Not done. `payTo` is the registry's `agentWallet` as recorded, which today is Guard's owner account. Pointing it at a dedicated wallet needs a `setAgentWallet` signed by the account that owns the token, and no seed for Guard's owner account is available to this work.
 
 Steps 1–2 are the ones that turn the rubric from 2-of-3 into 3-of-3. Step 3 is what makes it a Penny feature rather than a demo.
 
@@ -110,65 +110,94 @@ Steps 1–2 are the ones that turn the rubric from 2-of-3 into 3-of-3. Step 3 is
 - That PLT stablecoin settlement is live. CCD only, until the issuer distribution exists.
 - That per-agent NEAR accounts exist. Unchanged from the existing honesty note.
 - That "sponsored transactions" means the user never touches gas in Penny's product. In the x402 flow the facilitator sponsors; in Penny's NEAR flows a relayer does. These are different mechanisms and will not be conflated.
+- That the payer and the sponsor are different parties. They are two credentials of one verified identity: three accounts, two sides of the payment, one of them ours twice over.
+- That we can move CCD out of the account the seller was paid into. `payTo` is the registry's `agentWallet`, and the state directory behind this proof holds no key for it.
+- That the settlement proves the seller is independent or that a real customer paid. It proves the seller takes money from any agent carrying a verified badge and refuses one that does not. The seller is ours.
 
 ## Cost of getting this wrong
 
 The failure mode is a bolted-on payment demo that a judge reads as decorative — traffic in test tokens that proves a loop closed, not a payment. The defence is the coupling: the payment is only possible because the registry supplied the address and only permitted because the badge check passed. If a version of this can run with those two steps deleted, it is not deep enough.
 
-## Build status, 16 Nov 2026
+## Build status, 28 Nov 2026
 
-Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on.
+Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on. Provisioning is `scripts/concordium/provision-testnet.mjs`. The numbers below are written by `scripts/concordium/settle-evidence.mjs` against the live stack and checked into `docs/x402-settlement-evidence.json`.
 
 | Piece | State |
 | --- | --- |
-| Self-hosted facilitator (`src/facilitator.mjs`) | Working. Serves `/supported`, `/verify`, `/settle`, `/health`; announces `feePayer` = owner account |
-| Badge-gated seller (`src/server.mjs`) | Working. Returns 402 for free, `payTo` resolved from Guard's on-chain `agentWallet`, refuses unverified buyers |
-| Paying agent (`src/pay.mjs`) | Working up to settlement; see blocker below |
-| Penny engine tool | Not built |
-| Agent Card `x402Support` | Still `false` |
+| Identity and accounts (`provision-testnet.mjs accounts`) | Working: one verified identity, three credentials, each faucet-funded to 20,000 CCD |
+| Buyer agent token (`provision-testnet.mjs buyer`) | Live: token `1560`, badge `JyP9ULhEh2TBwC1YG3JdN`, owned by the paying account |
+| Self-hosted facilitator (`src/facilitator.mjs`) | Working: settles, and refuses to start unless the sponsor address is the account its seed actually controls |
+| Badge-gated seller (`src/server.mjs`) | Working: `payTo` resolved from the registry, 403 `verified_badge_required` for an unbadged payer |
+| Paying agent (`src/pay.mjs`) | Working: settles a sponsored transfer and prints one JSON object with a chain-read receipt |
+| Penny engine tool | Not built: quote only, see below |
+| Guard's card `x402Support` | Still `false`. Flipping it needs a re-pin of Guard's card, and Guard's token is owned by an account this state directory cannot sign for |
+
+### The three accounts
+
+x402's `exact` scheme refuses a run where the sponsor, the payer, or the payee is the same account as another. One verified identity holds three credentials, so the three roles are three real accounts:
+
+| Role | Credential | Address | What it does |
+| --- | --- | --- | --- |
+| Sponsor | 0 | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` | the facilitator's fee payer |
+| Payer | 1 | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` | pays, and owns the buyer agent token |
+| Unbadged control | 2 | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` | funded, holds no agent token: the badge gate must refuse it |
+
+Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https://ccdexplorer.io/testnet/transaction/b063677c79c7d344c5b896ca640818401b4272e2f75f0fd1e2aac49da5b971cd), payer [`dd1588be…`](https://ccdexplorer.io/testnet/transaction/dd1588bec5ed63971d7b909aeeeab85ab749abed13cf9ddbb74f3b0799ab34fd), control [`aaf9a3df…`](https://ccdexplorer.io/testnet/transaction/aaf9a3df4b3a98c64f2fa513acbc35cefc7091a0ade6043b6cedd6ac95c79127).
+
+The sponsor and the payer are two **accounts** of one identity, so they are not two parties. What is separate is the seller: `payTo` is whatever the registry says Guard's `agentWallet` is, and this state directory holds no key for it.
 
 ### What is proven
 
-- The facilitator starts, registers `exact` on `ccd:4221332d…`, and reports `feePayer`.
-- `GET /guard/review` answers **402** with a correct `PAYMENT-REQUIRED` header: 500,000 atomic CCD, `payTo` equal to Guard's registry `agentWallet`, `feePayer` equal to the sponsor.
-- The badge gate refuses a payer with no badge **before** any payment is processed, and fails closed when the registry is unreachable. Both paths were observed live.
-- The client builds and signs a sponsored transfer; it never holds CCD for gas.
+`GET /guard/review?topic=acme-ltd` answered **200** to the payer after a 402 quote of 500,000 atomic CCD, and the transfer finalized on testnet:
 
-### The blocker, precisely
+- transaction: [`d46d701a…`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837)
 
-Settlement is rejected with `sponsor_as_sender`. x402's rule 9 requires the sponsor to be neither the payer nor the payee, and this testnet setup has exactly **one** account: the owner is simultaneously sponsor, payer, and `payTo`. That is not a code defect; it is the single-account testnet artifact.
+Balances were read over gRPC before and after each leg, so the movement is measured rather than inferred:
 
-It cannot be worked around by config. Fixing it needs **three** distinct accounts: sponsor, payer, and Guard's payment wallet.
+| account | before | after payment | after refusal | change |
+| --- | --- | --- | --- | --- |
+| payer (credential 1) | 19962185591 | 19961685591 | 19961685591 | −500000 |
+| Guard's registry wallet | 19779914010 | 19780414010 | 19780414010 | +500000 |
+| sponsor (credential 0) | 19973124820 | 19967751694 | 19967751694 | −5373126 |
+| unbadged control (credential 2) | 20000000000 | 20000000000 | 20000000000 | 0 |
 
-The clean way to create them without touching `.concordium/state.json` (which holds the identity and seed for all four registered agents, and must not be clobbered) is to run the existing account stage from a scratch working directory, since `STATE_DIR` is resolved from the process cwd:
+The transaction's own finalized summary isolates the fee: the sender's cost is `0` and the sponsor is charged `5373126` atomic CCD, which is exactly the sponsor's balance change. So the payer's balance fell by the price and not a unit more, and the sponsor's fall is a network fee, not a payment. The fee being larger than the price is a testnet energy-price fact, not a design choice; the sponsor is faucet-funded and the payer never needs CCD for gas.
+
+The same URL, same seller, same price, then refused the unbadged control account — same identity, funded, no agent token:
+
+- HTTP **403** with `{"error":"verified_badge_required"}`, no settlement header, no transaction
+- all four balances unchanged to the atomic unit, so the refusal was free
+
+That pair is the claim worth making: the seller takes money from a verified agent and refuses an unverified one, and both outcomes are visible on chain.
+
+### The bug that blocked settlement, and its fix
+
+A Concordium identity can hold several accounts, and deploying another credential needs no identity provider — only the seed's signing key for *that credential*. The derivation takes `(identityProviderIndex, identityIndex, credentialCounter)`, as `node_modules/@concordium/web-sdk/lib/esm/wasm/HdWallet.d.ts` states. The code passed the credential number in the identity slot, so every extra credential was signed with the owner account's key and the node answered `The credential deployment contained invalid signatures`. The fix is one line: `getAccountSigningKey(0, 0, credNumber)`.
+
+Two things recorded earlier in this document were wrong, and they are corrected here rather than quietly deleted:
+
+- **Identity issuance was never blocked.** The 16 Nov note blamed an unreachable identity provider (`ENOTFOUND`, then `500`). On 28 Nov that provider answered and issued a fresh identity on the first attempt. No provider change, no second provider, no API key.
+- **The blocker was not "only one account exists".** It was the signing-key argument above. Separating the three roles was a config change once the credentials could be deployed at all.
+
+### Reproduce it
+
+The state directory holds the seed and must live outside the repo; the tooling refuses one inside it.
 
 ```bash
-mkdir -p /tmp/x402-sponsor && cd /tmp/x402-sponsor
-node <repo>/scripts/concordium/register.mjs account   # writes ./.concordium/ here
+export CONCORDIUM_STATE_DIR=$HOME/.capy/work/x402-state   # anything outside the repo
+node scripts/concordium/provision-testnet.mjs accounts     # identity, credentials 0-2, faucet funding
+node scripts/concordium/provision-testnet.mjs buyer        # register the buyer token, pin its card, check the badge
+
+PENNY_CONCORDIUM_SEED=$CONCORDIUM_STATE_DIR/seed.txt \
+PENNY_CONCORDIUM_CREDENTIAL=0 PENNY_X402_SPONSOR=3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9 \
+  node services/x402/src/facilitator.mjs &
+PENNY_X402_PORT=4020 PENNY_X402_FACILITATOR_URL=http://localhost:4021 \
+  node services/x402/src/server.mjs &
+
+node scripts/concordium/settle-evidence.mjs   # writes docs/x402-settlement-evidence.json
 ```
 
-Then point the service at the extra accounts:
-
-```bash
-PENNY_CONCORDIUM_SEED=/tmp/x402-sponsor/.concordium/seed.txt \
-PENNY_X402_SPONSOR=<sponsor address> \
-  node src/facilitator.mjs
-```
-
-and set Guard's `payTo` to the third account, ideally as a real CIS-8004 `setAgentWallet` (step 5 of the build order) so the payment address is genuinely the agent's rather than an override.
-
-Each stage needs its own faucet drop. Until that is done, the loop is verified up to the point of settlement and no further.
-
-### Attempted 16 Nov: two routes, both blocked
-
-**Route 1 — new identities from a scratch directory. Fails at issuance.** `issueIdentity()` pins `ipIdentity === 0` in two places (`register.mjs:245`, and `deployCredential` around `:315`), and that provider is the one every account so far was issued under. On 16 Nov its host was intermittently unreachable:
-`id-service.testnet.concordium.com` failed DNS (`ENOTFOUND`, `curl` code `000`) at first, then answered `500`. The two other testnet providers listed by `wallet-proxy/v1/ip_info` are alive — ipIdentity 3 (`concordium.staging.digitaltrustsolutions.nl/entry/v1/stg`) and ipIdentity 5 (`api.dataspike.io/api/concordium/testnet/identity`) — both answer `400` to a bare `GET`, which is the expected response for a POST endpoint. Using them means parameterising the provider (currently hardcoded) **and** completing that provider's own onboarding; Dataspike's flow expects an API key. Not attempted.
-
-**Route 2 — extra credentials from the existing identity. Implemented, rejected by the network.** A Concordium identity can hold several accounts, and no identity provider is involved in deploying another credential, so this avoids the dead provider entirely. `scripts/concordium/register.mjs extra --cred 1` builds the credential from the seed already on disk plus `state.idObject`, deploys it, and funds it; results land under `state.extra` so the owner account in `state.json` is never touched.
-
-It is rejected by the node with `RpcError: The credential deployment contained invalid signatures` (`SendBlockItem`, `INVALID_ARGUMENT`). Both plausible signing-key derivations were tried — `getAccountSigningKey(0, 0, 0)` and `getAccountSigningKey(0, credNumber, 0)` for `credNumber = 1` — and the node rejected each. The credential's declared `verifyKey` is masked as `*****` by the SDK, so the mismatch could not be read off directly. Unresolved; the stage is left in place because it is additive and correct as far as it goes, but it is **not** a working provisioning path and should not be described as one.
-
-Practical consequence: the three-account setup is not available on testnet through the tooling in this repo today. A demo that must show a settled x402 payment needs either a working identity provider configuration or an account funded from outside this repo.
+`settle-evidence.mjs` exits non-zero unless every check holds: the payer debited by exactly the price, the payee credited by exactly the price, the payer's on-chain cost `0`, the sponsor's charge matching its balance change, the payer neither payee nor sponsor, settlement true, the refusal a 403, and the refusal moving nothing.
 
 ### In the conversation: `quote_agent_service`
 

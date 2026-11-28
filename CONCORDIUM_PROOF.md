@@ -3,7 +3,7 @@
 Network: testnet (`ccd:4221332d34e1694168c2a0c0b3fd0f27`)
 Owner account: `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`
 Contracts: CIS-8004 `<12802,0>`, CIS-8 `<12801,0>`
-Checked: 2026-11-16T12:50:19.071Z
+Checked: 2026-11-16T12:50:19.071Z (badges, card hashes, binding); 2026-11-28 (x402 settlement)
 
 ## Badges
 
@@ -40,6 +40,64 @@ Binding: `Active` in `near:testnet`
 `owner_of_key` must name the owner account above, and `agent_by_external_reference`
 must return the agent's own token id. Both are read back from the contracts, so
 the binding is proven rather than described.
+
+## x402 settlement (agent payments)
+
+Checked 28 Nov 2026. A paying agent settled a real CCD payment against the badge-gated
+seller, and an identical call from an unbadged account was refused. Every number below
+was read over gRPC before and after each request; the captured run is
+`docs/x402-settlement-evidence.json`.
+
+The three accounts x402's `exact` scheme needs are three credentials of one identity, so
+the sponsor, the payer and the unbadged control are genuinely distinct accounts:
+
+| Role | Credential | Account | Deployed |
+|---|---|---|---|
+| Sponsor (fee payer) | 0 | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` | [b063677c](https://ccdexplorer.io/testnet/transaction/b063677c79c7d344c5b896ca640818401b4272e2f75f0fd1e2aac49da5b971cd) |
+| Payer | 1 | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` | [dd1588be](https://ccdexplorer.io/testnet/transaction/dd1588bec5ed63971d7b909aeeeab85ab749abed13cf9ddbb74f3b0799ab34fd) |
+| Unbadged control | 2 | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` | [aaf9a3df](https://ccdexplorer.io/testnet/transaction/aaf9a3df4b3a98c64f2fa513acbc35cefc7091a0ade6043b6cedd6ac95c79127) |
+
+The payer owns a fifth registered agent, the buyer, which exists to pay rather than to be
+paid:
+
+| Agent | Token | Badge | Card SHA-256 | Register | Pin |
+|---|---|---|---|---|---|
+| Buyer | 1560 | `JyP9ULhEh2TBwC1YG3JdN` | `e606b1250d994e6b86e2c427f744d67de6240f8ba0a204b0c09f27c6a2f705fa` | [register](https://ccdexplorer.io/testnet/transaction/045a531139728416851e956637b33d52f69d43c526fbb9acaad33a1b3bea7136) | [pin](https://ccdexplorer.io/testnet/transaction/1e864c83617dc6cf5ef90744771ba28927ba2e72f40863d6a22095d59671f7c5) |
+
+### The settlement
+
+`GET /guard/review?topic=acme-ltd` quoted 500,000 atomic CCD, the payer signed a sponsored
+transfer to Guard's registry wallet, the facilitator verified and sponsored it, and the
+seller answered **200** after finalisation:
+
+[`d46d701a`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837)
+
+| Account | Before | After | Change |
+|---|---|---|---|
+| Payer (credential 1) | 19962185591 | 19961685591 | −500000 |
+| Guard's registry wallet `3ewJGpdgo6…` | 19779914010 | 19780414010 | +500000 |
+| Sponsor (credential 0) | 19973124820 | 19967751694 | −5373126 |
+| Unbadged control (credential 2) | 20000000000 | 20000000000 | 0 |
+
+The transaction's finalized summary puts the sender's cost at `0` and charges the sponsor
+`5373126` atomic CCD — the same figure as the sponsor's balance change to the atomic
+unit. The payer paid the price and nothing else; the sponsor paid the fee and nothing
+else.
+
+### The refusal
+
+The same URL at the same price, called by credential 2 — same identity, funded, no agent
+token — returned **403** `{"error":"verified_badge_required"}` with no settlement header
+and no transaction. All four balances were unchanged afterwards, so the refusal cost
+nothing.
+
+Together: the seller takes money from a verified agent and turns away an unverified one,
+and both outcomes can be checked on chain rather than taken on trust.
+
+Two limits, stated plainly. The payer and the sponsor are two accounts of one identity,
+so this is not two parties paying one another. And `payTo` is the registry's `agentWallet`
+as recorded, which today is Guard's owner account; the state behind this proof holds no
+key for it, so the CCD that landed there cannot be moved by us.
 
 ## Verify it yourself
 
