@@ -77,12 +77,20 @@ jobs:
   concordium-badges:
     runs-on: ubuntu-latest
     # Badge liveness against the public registry. No secrets; reads only
-    # config/concordium-agents.json and the deployed card host.
+    # config/concordium-agents.json, the deployed card host, and the chain.
+    # verify.mjs re-reads the x402 settlement through services/x402/src/receipt.mjs,
+    # and that tree carries web-sdk 12 — the version whose finalized summary parses
+    # `sponsor`. The root pins 9.2.0 for the registration scripts, whose summary
+    # read omits it, so this job needs the service's own tree installed or the
+    # sponsor claim fails for a version reason rather than a chain reason.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: services/x402/package-lock.json
+      - run: npm ci --prefix services/x402
       - run: node --dns-result-order=ipv4first scripts/concordium/verify.mjs
   x402-node:
     runs-on: ubuntu-latest
