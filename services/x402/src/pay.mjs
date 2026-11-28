@@ -62,6 +62,14 @@ function emit(result, code) {
  */
 const MAX_PER_PAYMENT = process.env.PENNY_X402_MAX_PER_PAYMENT ?? '2000000';
 
+/**
+ * The address the card was drawn for. The engine sets it; when it is present a 402
+ * that names any other payee on this network is refused before anything is signed,
+ * which is the half of the promise a badge check cannot keep: a badged seller can
+ * still change its address between the card and the press.
+ */
+const EXPECT_PAYEE = process.env.PENNY_X402_EXPECT_PAYEE?.trim() || null;
+
 const { signer, credential } = await loadSigner();
 const payer = accountForCredential(credential);
 
@@ -77,6 +85,7 @@ const result = {
   network,
   payer: payer.address,
   payee: null,
+  expectedPayee: EXPECT_PAYEE,
   payeeBadge: null,
   payerCredential: credential,
   error: null,
@@ -86,6 +95,7 @@ const result = {
 
 note(`payer ${payer.address} (credential ${credential}, from ${payer.source})`);
 note(`per-payment cap ${MAX_PER_PAYMENT} atomic CCD`);
+if (EXPECT_PAYEE) note(`expected payee ${EXPECT_PAYEE} (from PENNY_X402_EXPECT_PAYEE)`);
 note(`requesting ${url}`);
 
 // First leg: the 402 quote is free, and it is how a buyer learns the price and
@@ -179,7 +189,7 @@ const verifiedFetch = gatedFetch(
     badgeByPayee.set(target.account, badge);
     return badge;
   },
-  { network },
+  { network, expectPayee: EXPECT_PAYEE },
 );
 
 const payFetch = wrapFetchWithPaymentFromConfig(verifiedFetch, {
@@ -205,8 +215,9 @@ try {
     result.payeeBadge = e.badge ? publicBadge(e.badge) : null;
     result.error = e.message;
     note(result.error);
-    emit(result, 2);
-    process.exit(2);
+    const code = e.reason === 'payee_changed' ? 3 : 2;
+    emit(result, code);
+    process.exit(code);
   }
   result.error = `payment failed: ${e.message}`;
   emit(result, 1);
@@ -262,6 +273,14 @@ if (result.transaction) {
   } else {
     note(`receipt: ${result.receipt.error ?? 'unavailable'}`);
   }
+}
+
+// What the chain moved, stamped for the engine to check against the card it drew.
+// These are read from the receipt above when one arrived, so they are the paid
+// address and amount rather than the ones the seller quoted.
+if (result.settled && result.transaction) {
+  note(`payee=${result.payee}`);
+  note(`amount=${result.amountAtomic}`);
 }
 
 // Record the badge of the address the money actually went to. The gate may have read

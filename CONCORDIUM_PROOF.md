@@ -3,7 +3,7 @@
 Network: testnet (`ccd:4221332d34e1694168c2a0c0b3fd0f27`)
 Owner account: `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`
 Contracts: CIS-8004 `<12802,0>`, CIS-8 `<12801,0>`
-Checked: 2026-11-28T20:46:21.962Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
+Checked: 2026-11-28T20:47:48.976Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
 
 ## Badges
 

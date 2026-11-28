@@ -223,6 +223,24 @@ It never throws. A registry outage returns `valid: false` with `error` set and t
 reason in `issues`, because a payment gate that throws on a network blip either fails
 open or takes the seller down; neither is acceptable.
 
+A live badge says who the payee is; it does not say it is the address the card was
+drawn for, and a seller can rotate from one badged address to another between the card
+and the press. So the engine also passes the address it drew the card for as
+`PENNY_X402_EXPECT_PAYEE`, and the same gate refuses any 402 on this network naming a
+different one, exit code `3` and nothing signed:
+
+```
+payee_changed: the 402 asks for 2zRdeS… on ccd:4221332d34e1694168c2a0c0b3fd0f27, the card was drawn for 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT
+```
+
+Once a settlement has a transaction hash, the child stamps the address and amount the
+chain moved, so the engine checks the payment rather than the quote it started from:
+
+```
+[20:20:50] payee=3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT
+[20:20:50] amount=500000
+```
+
 The seller exposes its own badge read, so a buyer can check the payee before signing:
 
 ```bash

@@ -131,6 +131,33 @@ test('a seller that rotates to an unbadged payee is refused on the quote being s
   );
 });
 
+test('an expected payee the 402 still names passes the gate', async () => {
+  const url = await seller([PAYEE_OK, PAYEE_OK]);
+  const gated = gatedFetch(fetch, badgeFor('valid'), { network: NETWORK, expectPayee: PAYEE_OK });
+
+  assert.equal((await gated(url)).status, 402);
+  assert.equal((await gated(url)).status, 402);
+});
+
+test('a payee that changes after the card was drawn is refused as payee_changed', async () => {
+  // The second payee is badged, so the badge gate alone would let this through:
+  // the expected payee is the only thing that catches the change.
+  const url = await seller([PAYEE_OK, PAYEE_OK_2]);
+  const gated = gatedFetch(fetch, badgeFor('valid'), { network: NETWORK, expectPayee: PAYEE_OK });
+
+  assert.equal((await gated(url)).status, 402);
+  await assert.rejects(
+    () => gated(url),
+    (e) => {
+      assert.ok(e instanceof PayeeRefused);
+      assert.equal(e.reason, 'payee_changed');
+      assert.match(e.message, /^payee_changed: the 402 asks for 2zRdeS/);
+      assert.match(e.message, new RegExp(`the card was drawn for ${PAYEE_OK}`));
+      return true;
+    },
+  );
+});
+
 test('a registry that cannot answer refuses rather than paying blind', async () => {
   const url = await seller([PAYEE_OK]);
   const gated = gatedFetch(fetch, async () => ({
