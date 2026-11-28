@@ -265,18 +265,20 @@ if (result.transaction) {
 }
 
 // Record the badge of the address the money actually went to. The gate may have read
-// several payees from one 402, so a lookup that misses is reported as a miss rather
+// several payees from one 402, and a settled transaction whose receipt never arrived
+// leaves the paid address unread, so a lookup that misses is reported as a miss rather
 // than answered with whichever badge happened to be read last.
-const paidBadge = result.payee ? badgeByPayee.get(result.payee) : undefined;
+const paidAddress = result.transaction ? (result.receipt?.transfer?.to ?? null) : result.payee;
+const paidBadge = paidAddress ? badgeByPayee.get(paidAddress) : undefined;
 if (paidBadge) {
   result.payeeBadge = publicBadge(paidBadge);
   note(
-    `payee badge: ${paidBadge.badge} valid for ${paidBadge.agent?.slug ?? result.payee} (read ${paidBadge.checkedAt})`,
+    `payee badge: ${paidBadge.badge} valid for ${paidBadge.agent?.slug ?? paidAddress} (read ${paidBadge.checkedAt})`,
   );
 } else if (badgeByPayee.size) {
   result.payeesRead = [...badgeByPayee.keys()];
   note(
-    `payee badge: no read matches ${result.payee ?? 'the paid address'}; badges were read for ${result.payeesRead.join(', ')}`,
+    `payee badge: ${paidAddress ? `no read matches ${paidAddress}` : 'the paid address is unread'}; badges were read for ${result.payeesRead.join(', ')}`,
   );
 }
 
