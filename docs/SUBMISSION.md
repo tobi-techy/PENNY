@@ -120,22 +120,36 @@ Built in `services/x402/`, deliberately outside the Bun workspace so `@concordiu
 - A **paying client** that signs a sponsored transfer, enforces its own per-payment cap, and never broadcasts.
 - **`quote_agent_service` inside the conversation.** Penny asks a peer what it charges and says so in plain words, by doing the real 402 handshake. Read-only, so it is safe on any turn; gated by `X402_QUOTE` (default off) and offered only to Penny. Against the running seller it reports 0.5 CCD, paid to Guard's on-chain wallet, for "Guard reviews a plan, a contract, or a counterparty and returns a risk note."
 
-The seller is not deployed to a public URL, so there is nothing for a judge to `curl`. What exists is the code, the recorded 402 exchange in `docs/CONCORDIUM-AGENT-PAYMENTS.md`, and the run sheet in `docs/DEMO.md`. That payments document's blocker section is dated 16 November and predates the identity issued on 28 November; where the two disagree, this one is current.
+The seller runs locally; there is no public URL for a judge to `curl`. What a judge can check is the settled transaction and the refusal beside it, both recorded in [`docs/x402-settlement-evidence.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/docs/x402-settlement-evidence.json) and both readable from the chain. The recorded 402 exchange stays in `docs/CONCORDIUM-AGENT-PAYMENTS.md`, and the run sheet is `docs/DEMO.md`. That payments document's blocker section is dated 16 November and predates the identity issued on 28 November; where the two disagree, this one is current.
 
-### Settlement: pending
+### Settlement: one payment, finalised on testnet
 
-No agent-to-agent payment has settled yet, so we do not claim one. The last observed failure was x402 rule 9, `sponsor_as_sender`: the sponsor must be neither payer nor payee, and the testnet setup had one account acting as all three. Closing it needs three distinct funded accounts, and on 28 November two of them arrived: a fresh testnet identity was issued against `ipIdentity 0` — the provider `scripts/concordium/register.mjs:232` pins — and two payer credentials deployed from it ([`d06d45d5`](https://ccdexplorer.io/testnet/transaction/d06d45d5225f77af2904e2b8291d7dd8593bcd092c3660c367c0533599cb8fee), [`6c9f333a`](https://ccdexplorer.io/testnet/transaction/6c9f333acc0cbe276dc3e6b71939c06ef8c53861513ea32db30bd98ceddea4cb)). What is still missing is registration: the payer must own a badged agent, because `payerHasBadge` (`services/x402/src/server.mjs:94`) gates on `check_account_badges(owner_account)`. The run sheet in `docs/DEMO.md` names the exact environment, and its Beat 4 gates on the settled hash alone.
+One x402 payment has settled on Concordium testnet, and the same endpoint refused an unbadged buyer at the same price without moving anything. Both outcomes were read from chain state before and after, not from our own logs.
 
-<!-- SETTLEMENT-SLOT: replace this block with the settled transaction, then delete this note. -->
+| Field | Value |
+| --- | --- |
+| Transaction | [`d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837) |
+| Status | `finalized`, `outcome: success`, block `da3b44f3904f5979f3b5a2b7498d98cd9825461b783c337167c7b5e6777e4d99` |
+| Payer → payee | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` → `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT` |
+| Amount | 500,000 atomic CCD (0.5 CCD) |
+| Payer's fee | `0` |
+| Sponsor | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9`, charged 5,373,126 atomic CCD (5.37 CCD) |
 
-> **Settlement transaction — awaiting evidence.**
->
-> - Transaction: _pending_
-> - CCDExplorer: _pending_
-> - Payer → payee: _pending_
-> - Amount: 500,000 atomic CCD (0.5 CCD)
+The explorer page is for a human. For a sceptic, the chain's own wallet proxy answers for the hash in one request and returns the amount, both addresses, the sponsor and `status: finalized`:
 
-Paying from inside the conversation is deliberately **not** wired. Every money move in Penny goes Guard → approval card → NEP-366 delegate action, and x402 has no plan kind in that model yet. Adding a spend path that skipped Guard would have made the demo look better and broken the rule that the model never moves money.
+```bash
+curl -s https://wallet-proxy.testnet.concordium.com/v0/submissionStatus/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837
+```
+
+Read the body, not the status code. CCDExplorer answers `200` for a hash that does not exist and its page says "Can't find the transaction"; this endpoint has no such page, because the answer is the chain's own summary or nothing.
+
+**Why the seller let this payer through.** The gate is a badge, not a balance. The payer owns exactly one agent — token 1560, badge [`JyP9ULhEh2TBwC1YG3JdN`](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9ULhEh2TBwC1YG3JdN?network=testnet) — whose pinned card is [`agents/buyer/agent-card.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/agents/buyer/agent-card.json), served bytes hashing to `e606b125…05fa`; `check_account_badges` re-fetches it and returns `badge_valid: true` with every sub-check true, including `hash_matches_on_chain`. A third account, funded with the same 20,000 CCD and owning no agent, called the same URL at the same price and got `403 verified_badge_required` with no settlement header and no transaction; its balance was unchanged. The three accounts are recorded in [`config/concordium-testnet-accounts.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/config/concordium-testnet-accounts.json): sponsor, payer and control, credentials 0, 1 and 2 of one testnet identity issued against `ipIdentity 0`.
+
+**What this proves.** An x402 payment settled for the registry's published 0.5 CCD price; the payer paid that price and no fee of its own; a separate account paid the fee; the same endpoint refused an unbadged payer without taking anything. Ten assertions cover both outcomes — `payerDebited`, `payeeCredited`, `sponsorPaidFee`, `payerIsNotPayee`, `payerIsNotSponsor`, `settled`, `payerPaidNoFee`, `sponsorChargedOnChain`, `refusalRefused`, `refusalMovedNothing` — all true in that file.
+
+**What it does not prove.** The payment was made by `services/x402/src/pay.mjs` run as a script. The approve press inside the thread, the card that spawns that same script, is in PR #30 (`apps/engine/src/x402/`) and has not produced a settled hash, so we do not claim the press is proven end to end. Payer and sponsor are separate accounts, but one identity issued both credentials: the sponsor-must-not-be-payer rule is satisfied by three accounts we operate, not by three independent parties. And `payTo` is Guard's owner account, which we hold — the seller is us.
+
+**The press is a wrapper, and it is not on this branch.** Paying from inside the conversation has no plan kind in Penny's money model; PR #30 adds an engine-local one that re-reads the payee's badge at press time and refuses unless the state is `valid`, then spawns the same payer script. It also carries what the settlement run had to do by hand: `PENNY_X402_PAYER_CREDENTIAL`, because `droid/add-concordium` derives the signing key for credential 0 only (`services/x402/src/shared.mjs:52`) and the payer is credential 1. There is no signed approval artefact for a pay plan yet, and that gap is named in PR #30 rather than papered over here.
 
 ## 7. What is testnet or a stand-in
 
@@ -144,6 +158,7 @@ Paying from inside the conversation is deliberately **not** wired. Every money m
 - **The seller.** We operate Guard. It is genuinely open to any badged agent, but it is not an independent third party.
 - **The NEAR identity.** The account bound through CIS-8 is Penny's **relayer operator** account, not a user wallet. `near_account` is recorded on chain so this cannot be mistaken later.
 - **The `payTo` address.** Resolved live from Guard's CIS-8004 `agentWallet`, which today returns the owner account: `get_agent_wallet` answers `3ewJ…` for tokens 1169 and 1170. A dedicated agent wallet is a build step, not a claim.
+- **Three accounts, one identity.** The sponsor, the payer and the control account in §6 are three credentials of the same testnet identity, deployed from one seed file. x402 rule 9 — a sponsor that is neither payer nor payee — is therefore satisfied by distinct *addresses* on chain, not by three independent parties. A production deployment gives each role its own identity; that is an ops run, not new code.
 
 ## 8. Path to production
 
@@ -152,7 +167,7 @@ Production means one mainnet owner account created with a production Concordium 
 1. **Mainnet registration run.** The scripts are parameterised by network; this is an ops run, not new code.
 2. **Owner key management.** The owner key is currently derived from a local seed file with `0600` permissions, and the registration scripts hold it and sign with it — `loadSeed()` reads the seed (`scripts/concordium/register.mjs:50`), `ConcordiumHdWallet.fromHex` derives keys from it (`:441`), and `sdk.signTransaction` signs in-process (`:147`). Production needs an HSM or managed signer with rotation, and a signatures-only interface so the operator key never lives on the signing machine. The registry's `build_*` MCP tools return unsigned payloads, so that boundary is a wiring change; it is not in place today.
 3. **Resolver monitoring.** Badge checks sit in a payment path. The refuse-on-failure policy is implemented; it needs alerting.
-4. **A badged payer.** The two payer credentials exist; the fifth agent registration does not. Then a real settled agent-to-agent payment with the hash in §6.
+4. **Payer identities for real.** One identity currently holds the sponsor, payer and control credentials, so the payment in §6 proves the rail, not a market. Production gives each counterparty its own identity-backed account and badge; the code already takes the credential and the address as configuration.
 5. **A policy that blocks false badge claims.** A badge proves control of an owner account, not good behaviour. Penny must refuse a counterparty whose badge does not resolve, and say why.
 
 On money: NEAR stays the settlement rail and no user funds or keys move to Concordium. Concordium carries identity, the cross-chain binding, and payment between agents for services.
@@ -161,7 +176,7 @@ On regulation: we do **not** claim EU AI Act compliance. Penny's append-only app
 
 ## 9. Honest limitations
 
-- The x402 payment loop is proven to the point of settlement, not through it (§6).
+- The x402 payment loop is proven through settlement when `pay.mjs` runs it, with the hash in §6. It is not proven through the engine's approve press: that press calls this script and has not produced a settled hash yet (§6).
 - No user-facing money has ever moved through Concordium, and none will; that is deliberate.
 - The registry labels the bound key's scheme `solana-ed25519` because it is an ed25519 key. It is the same key shape NEAR uses; the namespace `near:testnet` is recorded on chain beside it so the binding cannot be misread.
 - Nothing here has been audited. Four agents and one owner account is a demonstration of the mechanism, not a fleet.
