@@ -260,6 +260,7 @@ describe('reading the question before the model sees it', () => {
     // ordinary asks about the person's own things and belong to the model.
     expect(trustAsk('penny, show my balance')).toBeNull();
     expect(trustAsk('check my mail')).toBeNull();
+    expect(trustAsk('hey penny, check my mail')).toBeNull();
     expect(trustAsk('penny can you check my mail please')).toBeNull();
     expect(trustAsk('penny, what did i spend this week?')).toBeNull();
     // With trust vocabulary it is a badge check again.
