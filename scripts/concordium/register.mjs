@@ -17,6 +17,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as sdk from '@concordium/web-sdk';
 
 const WP = 'https://wallet-proxy.testnet.concordium.com';
@@ -25,9 +26,13 @@ const MCP = 'https://agent-registry-mcp.concordium.com';
 const EXPLORER = (hash) => `https://ccdexplorer.io/testnet/transaction/${hash}`;
 const REGISTRY = { index: 12802n, subindex: 0n };
 const REDIRECT = 'https://wallet.testnet.concordium.com/callback';
-const STATE_DIR = join(process.cwd(), '.concordium');
-const STATE_FILE = join(STATE_DIR, 'state.json');
-const SEED_FILE = join(STATE_DIR, 'seed.txt');
+// Where the identity, seed and account facts live. Defaults to ./.concordium,
+// which is gitignored; CONCORDIUM_STATE_DIR points a run at a scratch directory
+// instead, which is how the x402 testnet accounts are kept away from the crew's
+// identity in the repo.
+function stateDir() {
+  return process.env.CONCORDIUM_STATE_DIR ?? join(process.cwd(), '.concordium');
+}
 const MIN_BALANCE = 150_000_000n; // 150 CCD
 const MAX_DROPS = 8;
 
@@ -37,24 +42,32 @@ function log(...args) {
   console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...args);
 }
 
+function stateFile() {
+  return join(stateDir(), 'state.json');
+}
+
+function seedFile() {
+  return join(stateDir(), 'seed.txt');
+}
+
 function loadState() {
-  if (!existsSync(STATE_FILE)) return {};
-  return JSON.parse(readFileSync(STATE_FILE, 'utf8'));
+  if (!existsSync(stateFile())) return {};
+  return JSON.parse(readFileSync(stateFile(), 'utf8'));
 }
 
 function saveState(state) {
-  mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
-  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), { mode: 0o600 });
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(stateFile(), JSON.stringify(state, null, 2), { mode: 0o600 });
 }
 
 function loadSeed() {
-  if (!existsSync(SEED_FILE)) return null;
-  return readFileSync(SEED_FILE, 'utf8').trim();
+  if (!existsSync(seedFile())) return null;
+  return readFileSync(seedFile(), 'utf8').trim();
 }
 
 function saveSeed(seed) {
-  mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
-  writeFileSync(SEED_FILE, `${seed}\n`, { mode: 0o600 });
+  mkdirSync(stateDir(), { recursive: true, mode: 0o700 });
+  writeFileSync(seedFile(), `${seed}\n`, { mode: 0o600 });
 }
 
 const B58A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -135,7 +148,7 @@ async function finalize(hash, label) {
     });
     if (summary) {
       const json = JSON.stringify(summary, (_k, v) => (typeof v === 'bigint' ? String(v) : v));
-      writeFileSync(join(STATE_DIR, `summary-${label}.json`), json, { mode: 0o600 });
+      writeFileSync(join(stateDir(), `summary-${label}.json`), json, { mode: 0o600 });
       log(label, 'finalized');
       return { summary, json };
     }
@@ -355,9 +368,9 @@ async function deployCredential(state, seed, signingKey) {
 //
 // Concordium identities allow many accounts, and the credential's keys are
 // derived from the seed plus a credential number, so no new identity is needed.
-// That matters right now: issueIdentity pins testnet ipIdentity 0, and that
-// provider's host no longer resolves, so minting a fresh identity is impossible.
-// Deploying another credential does not touch the provider's web host at all.
+// That keeps the whole three-account x402 setup (sponsor, payer, control) on one
+// identity and one faucet-issued balance per account, with no extra verified
+// identity minted for each role.
 //
 // Deliberately does not reuse deployCredential(), which overwrites the owner
 // account in state.json. These accounts are recorded under state.extra instead.
@@ -439,9 +452,13 @@ async function stageExtra(flags) {
     throw new Error('--cred must be an integer >= 1');
 
   const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
-  // Each credential has its own key path: identityIndex / credNumber / keyIndex.
-  // Signing credential 1 with credential 0's key is rejected as invalid signatures.
-  const signingKey = wallet.getAccountSigningKey(0, credNumber, 0).toString('hex');
+  // Key path for the extra credential. The SDK signature is
+  // getAccountSigningKey(identityProviderIndex, identityIndex, credentialCounter)
+  // (node_modules/@concordium/web-sdk/lib/esm/wasm/HdWallet.d.ts), so the
+  // credential number belongs in the THIRD slot. Passing it second derives the
+  // key for a different identity index: the credential deploys, then every
+  // transaction signed with that key is rejected as invalid signatures.
+  const signingKey = wallet.getAccountSigningKey(0, 0, credNumber).toString('hex');
 
   const existing = state.extra?.[credNumber]?.address;
   const address = existing ?? (await deployExtraCredential(state, seed, signingKey, credNumber));
@@ -502,10 +519,11 @@ function extractTokenId(json) {
   return m[1];
 }
 
-async function registerAgent(state, signer, slug) {
+async function registerAgent(state, signer, slug, account = state.address) {
   state.agents ??= {};
   state.agents[slug] ??= {};
   const agent = state.agents[slug];
+  agent.ownerAccount = account;
 
   if (agent.registerTx && agent.tokenIdHex) {
     log('already registered', agent.registerTx);
@@ -526,7 +544,7 @@ async function registerAgent(state, signer, slug) {
 
   const built = await mcpTool('build_register', {
     network: 'testnet',
-    sender: state.address,
+    sender: account,
     agent_uri: null,
     metadata_hash_hex: null,
     initial_metadata: [],
@@ -534,7 +552,7 @@ async function registerAgent(state, signer, slug) {
   const parameterHex = built.parameter_hex;
   if (!parameterHex) throw new Error(`build_register: ${JSON.stringify(built).slice(0, 300)}`);
 
-  const addr = sdk.AccountAddress.fromBase58(state.address);
+  const addr = sdk.AccountAddress.fromBase58(account);
   const nonceInfo = await client.getNextAccountNonce(addr);
   const nonce = nonceInfo.seqNumber ?? nonceInfo.nonce;
   const tx = {
@@ -595,21 +613,33 @@ async function stageAccount() {
   log('explorer:', `https://ccdexplorer.io/testnet/account/${state.address}`);
 }
 
-async function stageRegister(slug) {
+// The account a stage operates on. Credential 0 is the identity's first
+// account, recorded as state.address; credential N>0 is one of state.extra's
+// accounts, whose signing key is getAccountSigningKey(0, 0, N).
+function accountFor(state, seed, credNumber = 0) {
+  const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
+  const keyHex = wallet.getAccountSigningKey(0, 0, credNumber).toString('hex');
+  if (credNumber === 0) {
+    if (!state.address) throw new Error('no account; run the account stage first');
+    return { address: state.address, signer: sdk.buildBasicAccountSigner(keyHex) };
+  }
+  const extra = state.extra?.[credNumber];
+  if (!extra?.address) throw new Error(`credential ${credNumber} has no account; run extra first`);
+  return { address: extra.address, signer: sdk.buildBasicAccountSigner(keyHex) };
+}
+
+async function stageRegister(slug, flags = {}) {
   const state = loadState();
   const seed = loadSeed();
   if (!seed) throw new Error('no .concordium/seed.txt; run the account stage first');
-  if (!state.address) throw new Error('no account; run the account stage first');
-  const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
-  const signingKey = wallet.getAccountSigningKey(0, 0, 0).toString('hex');
-  const signer = sdk.buildBasicAccountSigner(signingKey);
+  const { address, signer } = accountFor(state, seed, Number(flags.cred ?? 0));
 
-  const agent = await registerAgent(state, signer, slug);
+  const agent = await registerAgent(state, signer, slug, address);
   const check = await checkBadge(agent.badge);
   log('badge check:', check.status, JSON.stringify(check.json ?? check.text).slice(0, 800));
 }
 
-async function pinAgent(state, signer, slug, cardUrl) {
+async function pinAgent(state, signer, slug, cardUrl, account = state.address) {
   const agent = state.agents?.[slug];
   if (!agent?.tokenId) throw new Error(`no token for ${slug}; run the register stage first`);
   const cardPath = join(process.cwd(), 'agents', slug, 'agent-card.json');
@@ -621,14 +651,14 @@ async function pinAgent(state, signer, slug, cardUrl) {
     token_id: agent.tokenId,
     agent_uri: cardUrl,
     metadata_hash_hex: cardSha,
-    sender: state.address,
+    sender: account,
   });
   const parameterHex = built.parameter_hex;
   if (!parameterHex) {
     throw new Error(`build_set_agent_uri: ${JSON.stringify(built).slice(0, 300)}`);
   }
 
-  const addr = sdk.AccountAddress.fromBase58(state.address);
+  const addr = sdk.AccountAddress.fromBase58(account);
   const nonceInfo = await client.getNextAccountNonce(addr);
   const nonce = nonceInfo.seqNumber ?? nonceInfo.nonce;
   const tx = {
@@ -658,18 +688,15 @@ async function pinAgent(state, signer, slug, cardUrl) {
   return agent;
 }
 
-async function stagePin(slug, cardUrl) {
+async function stagePin(slug, cardUrl, flags = {}) {
   if (!cardUrl)
     throw new Error('usage: node scripts/concordium/register.mjs pin <slug> <card-url>');
   const state = loadState();
   const seed = loadSeed();
   if (!seed) throw new Error('no .concordium/seed.txt; run the account stage first');
-  if (!state.address) throw new Error('no account; run the account stage first');
-  const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
-  const signingKey = wallet.getAccountSigningKey(0, 0, 0).toString('hex');
-  const signer = sdk.buildBasicAccountSigner(signingKey);
+  const { address, signer } = accountFor(state, seed, Number(flags.cred ?? 0));
 
-  const agent = await pinAgent(state, signer, slug, cardUrl);
+  const agent = await pinAgent(state, signer, slug, cardUrl, address);
   const check = await checkBadge(agent.badge);
   log('badge check:', check.status, JSON.stringify(check.json ?? check.text).slice(0, 1200));
 }
@@ -847,8 +874,8 @@ async function main() {
     if (arg.startsWith('--')) flags[arg.slice(2)] = process.argv[i + 1];
   }
   if (stage === 'account') await stageAccount();
-  else if (stage === 'register') await stageRegister(slug);
-  else if (stage === 'pin') await stagePin(slug, process.argv[4]);
+  else if (stage === 'register') await stageRegister(slug, flags);
+  else if (stage === 'pin') await stagePin(slug, process.argv[4], flags);
   else if (stage === 'verify') await stageVerify(slug);
   else if (stage === 'cis8') await stageCis8(flags);
   else if (stage === 'extref') await stageExternalRef(flags);
@@ -865,8 +892,40 @@ async function main() {
   }
 }
 
-try {
-  await main();
-} finally {
-  if (client.shutdown) await client.shutdown().catch(() => {});
+export {
+  REGISTRY,
+  accountFor,
+  badgeFor,
+  balance,
+  checkBadge,
+  client,
+  deployCredential,
+  deployExtraCredential,
+  extractTokenId,
+  finalize,
+  fundAddress,
+  issueIdentity,
+  loadSeed,
+  loadState,
+  log,
+  mcpTool,
+  pinAgent,
+  readChain,
+  registerAgent,
+  saveSeed,
+  saveState,
+  stateDir,
+};
+
+// Importable: scripts/concordium/provision-testnet.mjs reuses these stages
+// instead of keeping a second copy of identity issuance and credential deploy.
+const invokedDirectly =
+  process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+
+if (invokedDirectly) {
+  try {
+    await main();
+  } finally {
+    if (client.shutdown) await client.shutdown().catch(() => {});
+  }
 }

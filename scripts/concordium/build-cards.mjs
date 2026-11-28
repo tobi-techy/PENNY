@@ -14,7 +14,8 @@ const MCP = 'https://agent-registry-mcp.concordium.com';
 const REPO = 'https://github.com/tobi-techy/PENNY';
 const BASE_URL =
   process.env.CONCORDIUM_CARD_BASE_URL ?? 'https://nonunified-melda-inflexionally.ngrok-free.dev';
-const STATE_FILE = join(process.cwd(), '.concordium', 'state.json');
+const STATE_DIR = process.env.CONCORDIUM_STATE_DIR ?? join(process.cwd(), '.concordium');
+const STATE_FILE = join(STATE_DIR, 'state.json');
 
 const AGENTS = {
   penny: {
@@ -157,6 +158,26 @@ const AGENTS = {
       },
     ],
   },
+  buyer: {
+    name: 'Penny Testnet Buyer',
+    image: 'penny-idle.svg',
+    description:
+      'A buyer agent operated by the Penny crew on Concordium testnet. It holds a real CIS-8004 agent token and a Verified by Concordium badge, and it is the account that pays Guard for a review, so the payer in the payment demo is never the payee. This is our own test agent, not a customer.',
+    skills: [
+      {
+        id: 'pay-for-reviews',
+        name: 'Pay for a graded service',
+        description: 'Pay a selling agent in CCD on Concordium testnet through x402, capped per payment.',
+        tags: ['payments', 'x402', 'concordium'],
+      },
+      {
+        id: 'accept-badge-gate',
+        name: 'Be accepted by a badge gate',
+        description: 'Present a Verified by Concordium badge so a seller will trade with it.',
+        tags: ['identity'],
+      },
+    ],
+  },
 };
 
 async function mcpTool(name, args) {
@@ -199,7 +220,7 @@ for (const slug of slugs) {
     name: meta.name,
     description: meta.description,
     agent_uri: cardUrl,
-    owner_account: state.address,
+    owner_account: process.env.CONCORDIUM_CARD_OWNER ?? state.address,
     token_id: agent.tokenId,
     version: '1.0.0',
     documentation_url: REPO,

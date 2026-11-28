@@ -26,7 +26,15 @@ import {
 import { ExactConcordiumScheme } from '@x402/concordium/exact/facilitator';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { Hono } from 'hono';
-import { CAIP2, GRPC, loadSigner, log, NETWORK, readRegistryConfig } from './shared.mjs';
+import {
+  accountForCredential,
+  CAIP2,
+  GRPC,
+  loadSigner,
+  log,
+  NETWORK,
+  readRegistryConfig,
+} from './shared.mjs';
 
 const PORT = Number(process.env.PENNY_X402_FACILITATOR_PORT ?? 4021);
 
@@ -34,7 +42,18 @@ const config = readRegistryConfig();
 const sponsor = process.env.PENNY_X402_SPONSOR ?? config.ownerAccount;
 const network = NETWORK === 'mainnet' ? CAIP2.mainnet : CONCORDIUM_TESTNET_CAIP2;
 
-const { signer: accountSigner } = await loadSigner();
+const { signer: accountSigner, credential } = await loadSigner();
+
+// The facilitator sponsors with the credential this process signs with, so a
+// mismatch here would submit an unsigned transfer and fail after the payer had
+// already committed to it. Fail at startup instead.
+const controlled = accountForCredential(credential).address;
+if (controlled !== sponsor) {
+  throw new Error(
+    `sponsor ${sponsor} is not the account credential ${credential} controls (${controlled}); ` +
+      'set PENNY_CONCORDIUM_CREDENTIAL to the credential that owns the sponsor account',
+  );
+}
 const [host, port] = parseGrpcUrl(
   process.env.PENNY_X402_GRPC ?? GRPC[NETWORK] ?? getConcordiumGrpcUrl(network),
 );
