@@ -164,10 +164,16 @@ if (result.payee && result.payee === payer.address) {
 // quote above, because the payment is a second request: a seller can answer the first
 // with one payTo and the second with another, and the signature follows the second.
 // Verifying inside the fetch makes the checked payee and the signed payee one quote.
-let payeeBadge = null;
-const verifiedFetch = gatedFetch(fetch, async (target) => (payeeBadge = await readBadge(target)), {
-  network: NETWORK,
-});
+const badgeByPayee = new Map();
+const verifiedFetch = gatedFetch(
+  fetch,
+  async (target) => {
+    const badge = await readBadge(target);
+    badgeByPayee.set(target.account, badge);
+    return badge;
+  },
+  { network },
+);
 
 const payFetch = wrapFetchWithPaymentFromConfig(verifiedFetch, {
   schemes: [
@@ -211,6 +217,10 @@ try {
 // The gate reads the payee on the quote that is actually signed, so a seller that
 // rotated its address between the quote and the payment is recorded at the address
 // the money went to, not the one the first 402 named.
+// The gate verifies every requirement the scheme could have signed, so read the one
+// that belongs to the address the money actually went to.
+const payeeBadge =
+  (result.payee && badgeByPayee.get(result.payee)) ?? [...badgeByPayee.values()].at(-1) ?? null;
 if (payeeBadge) {
   result.payeeBadge = {
     state: payeeBadge.state,

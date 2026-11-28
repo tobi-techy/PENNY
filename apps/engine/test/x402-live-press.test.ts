@@ -129,6 +129,7 @@ describe.skipIf(!live)('a press on a quote card settles on testnet', () => {
     const paid = row.lines.find((l) => l.label === 'Paid')?.value ?? '';
 
     console.log(`card result: ${row.title} | ${row.statusLine ?? ''}`);
+    console.log(`card lines: ${JSON.stringify(row.lines.map((l) => `${l.label}: ${l.value}`))}`);
     console.log(`card paid line: ${paid}`);
     console.log(`card settlement: ${settlement}`);
     console.log(`explorer: ${row.receiptUrl ?? '(none)'}`);
