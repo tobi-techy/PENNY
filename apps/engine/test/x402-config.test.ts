@@ -80,6 +80,26 @@ describe('x402 pay: a boot that can spend is checked before it serves anything',
     expect(problems[0]).toContain('X402_MAX_CCD=1');
   });
 
+  test('a free service that answers 200 is not read as a price', async () => {
+    // The seller's own /health says `{ ok, payTo, network, price }`. A 200 carries
+    // no requirements, so its `price` is not a charge and must not refuse the boot.
+    const { env, deps } = build({ X402_MAX_CCD: '0.05' });
+    const problems = await payBootProblems(env, {
+      ...deps,
+      quote: async () => ({
+        status: 200,
+        paymentRequired: null,
+        body: JSON.stringify({
+          ok: true,
+          payTo: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
+          network: 'concordium:testnet',
+          price: '500000',
+        }),
+      }),
+    });
+    expect(problems).toEqual([]);
+  });
+
   test('a seller that is down does not stop the boot', async () => {
     const { env, deps } = build({ X402_MAX_CCD: '0.05' });
     const problems = await payBootProblems(env, {

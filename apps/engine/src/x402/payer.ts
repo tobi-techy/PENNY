@@ -133,7 +133,8 @@ export const PAYER_ENV: readonly PayerSetting[] = [
     setting: 'X402_PAYER_ACCOUNT',
     child: 'PENNY_X402_PAYER',
     whenUnset: 'absent, so the child pays from the registry owner account',
-    whenWrong: 'n/a: an account that cannot sign is refused by the child, not here',
+    whenWrong:
+      'an account with no credential set is refused at boot; an account the seed cannot sign for is refused by the child',
   },
   {
     setting: 'X402_PAYER_CREDENTIAL',

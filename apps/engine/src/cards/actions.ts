@@ -75,6 +75,13 @@ export class CardActions {
       payeeBadge?: (account: string) => Promise<PayeeBadge>;
       /** The most CCD this build will send in one payment, atomic. */
       payCeilingAtomic?: string;
+      /**
+       * Ask the seller which account it wants paid, right before the payer is
+       * started: the same read the card was drawn from. A seller that names a
+       * different account now has its payment refused, so a payee that moves
+       * after the card is drawn cannot be paid.
+       */
+      payeeNow?: (url: string) => Promise<string | null>;
       /** Mark a saved bill not mine, without touching money. */
       dismissBill?: (userId: string, billId: string) => Promise<{ ok: boolean; error?: string }>;
       now: () => Date;
@@ -288,16 +295,50 @@ export class CardActions {
           total: 0,
           checkedAt: this.d.now(),
         };
+    // The seller is asked again, in the same breath as the registry: the account
+    // it asks for now has to be the account this card was drawn to pay.
+    let sellerPayee: string | null | undefined;
+    if (this.d.payeeNow) {
+      try {
+        sellerPayee = await this.d.payeeNow(paying.url);
+      } catch {
+        sellerPayee = null;
+      }
+    }
     const verdict = evaluatePayAgent({
       plan: paying,
       badge,
       now: this.d.now(),
       ...(this.d.payCeilingAtomic !== undefined ? { ceilingAtomic: this.d.payCeilingAtomic } : {}),
+      ...(sellerPayee !== undefined ? { sellerPayee } : {}),
     });
     if (verdict.decision === 'block') {
+      const why = verdict.reasons.join(' ');
+      // A check that could not run is not a badge that failed. Burning the card
+      // for a registry that did not answer tells the person "that button is gone"
+      // about a payment nothing ever decided, and the expected next move — press
+      // again — is the one thing a burned card cannot do. Nothing was claimed, so
+      // the same press is allowed to try the checks again.
+      if (verdict.retryable) {
+        // The card keeps what it was asked to pay, and gains only the reason and
+        // the same "Paid: nothing" every refusal carries. Repeated presses replace
+        // those two lines instead of stacking copies of them.
+        const kept = row.lines.filter((l) => l.label !== 'Why' && l.label !== 'Paid');
+        const asked = await this.d.sender.update(
+          row.id,
+          {
+            lines: [
+              ...kept,
+              { label: 'Why', value: why.slice(0, 120) },
+              { label: 'Paid', value: 'nothing' },
+            ],
+          },
+          { subcaption: "couldn't check, nothing moved. press again" },
+        );
+        return { card: asked ?? toCardDto(row) };
+      }
       // Nothing was claimed and nothing was spawned: the card keeps its record
       // of what was asked, and the person is told which badge was read and when.
-      const why = verdict.reasons.join(' ');
       const refused = await this.d.sender.update(
         row.id,
         {

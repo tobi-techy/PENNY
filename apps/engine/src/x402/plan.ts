@@ -45,11 +45,11 @@ export type PayAgentPlan = z.infer<typeof PayAgentPlan>;
 export const PAY_PLAN_TTL_MS = 10 * 60_000;
 
 /**
- * What the registry said about the account a payment would credit, just now:
- * valid, invalid, or unknown. `why` is the same verdict in words, so the card
- * and a refusal line say one thing rather than two.
+ * What the registry said about the payee: valid, invalid, not listed, or not
+ * asked. `unavailable` is not a verdict on the account — it is a read that did
+ * not happen, and the one state expected to change on its own.
  */
-export type PayeeBadgeState = 'valid' | 'invalid' | 'unknown';
+export type PayeeBadgeState = 'valid' | 'invalid' | 'unknown' | 'unavailable';
 
 /** What the registry said about the account a payment would credit, just now. */
 export type PayeeBadge = {
@@ -121,7 +121,7 @@ export async function readPayeeBadge(
       };
     }
     const said: { state: PayeeBadgeState; why: string } = NO_VALID_BADGE[r.verdict] ?? {
-      state: 'unknown',
+      state: 'unavailable',
       why: "the registry didn't answer to check its badge",
     };
     return {
@@ -144,7 +144,7 @@ const NO_VALID_BADGE: Record<string, { state: PayeeBadgeState; why: string }> = 
   revoked: { state: 'invalid', why: 'its badge has been revoked' },
   invalid: { state: 'invalid', why: 'the registry rejects its badge' },
   unknown: { state: 'unknown', why: 'the registry does not list it' },
-  unavailable: { state: 'unknown', why: "the registry didn't answer to check its badge" },
+  unavailable: { state: 'unavailable', why: "the registry didn't answer to check its badge" },
 };
 
 /** The plan a quote card carries: built from the 402, never from a model. */
@@ -183,7 +183,16 @@ export function badgeGateLine(at: Date): string {
   return `I only pay agents whose badge is valid now — checked ${checkedAtLine(at)}.`;
 }
 
-export type PayAgentVerdict = { decision: 'allow' | 'block'; reasons: string[] };
+export type PayAgentVerdict = {
+  decision: 'allow' | 'block';
+  reasons: string[];
+  /**
+   * True when every reason is a check that could not run rather than a check
+   * that failed: the registry or the seller not answering is nobody's decision
+   * and is expected to clear on its own, so the card stays pressable.
+   */
+  retryable: boolean;
+};
 
 /**
  * Guard's decision on one peer payment. Pure: no clock reads, no I/O, no model.
@@ -198,35 +207,69 @@ export function evaluatePayAgent(input: {
   now: Date;
   /** The most this build will ever send in one CCD payment. */
   ceilingAtomic?: string;
+  /**
+   * The account the seller asks to be paid in a price read at press time, or
+   * null when the seller could not be asked. Undefined when nothing read it.
+   * Either way it differs from the card's payee in a way that stops the payment:
+   * a seller that moves its payee mid-quote would otherwise be paid anyway.
+   */
+  sellerPayee?: string | null;
 }): PayAgentVerdict {
   const parsed = PayAgentPlan.safeParse(input.plan);
   if (!parsed.success) {
     return {
       decision: 'block',
       reasons: ["That card doesn't say exactly what it would pay, so I sent nothing."],
+      retryable: false,
     };
   }
   const plan = parsed.data;
-  const block: string[] = [];
+  const block: Array<{ why: string; retry: boolean }> = [];
 
   if (new Date(plan.expiresAt).getTime() <= input.now.getTime()) {
-    block.push('That price is too old to pay. Ask me for a fresh one.');
+    block.push({ why: 'That price is too old to pay. Ask me for a fresh one.', retry: false });
   }
   if (input.badge.payee !== plan.payee) {
-    block.push("I couldn't re-read the badge for the account this would pay.");
+    block.push({
+      why: "I couldn't re-read the badge for the account this would pay.",
+      retry: true,
+    });
   } else if (input.badge.state !== 'valid') {
-    block.push(`I only pay agents whose badge is valid now, and ${input.badge.why}.`);
+    block.push({
+      why: `I only pay agents whose badge is valid now, and ${input.badge.why}.`,
+      retry: input.badge.state === 'unavailable',
+    });
   }
   if (input.ceilingAtomic !== undefined) {
     try {
       if (BigInt(plan.amountAtomic) > BigInt(input.ceilingAtomic)) {
-        block.push(
-          `That is more CCD than this build will send in one payment (${atomicToCcd(input.ceilingAtomic)} CCD).`,
-        );
+        block.push({
+          why: `That is more CCD than this build will send in one payment (${atomicToCcd(input.ceilingAtomic)} CCD).`,
+          retry: false,
+        });
       }
     } catch {
-      block.push("I couldn't read the amount on that card.");
+      block.push({ why: "I couldn't read the amount on that card.", retry: false });
     }
   }
-  return block.length ? { decision: 'block', reasons: block } : { decision: 'allow', reasons: [] };
+  if (input.sellerPayee !== undefined) {
+    if (input.sellerPayee === null) {
+      block.push({
+        why: "I couldn't confirm which account that seller asks to be paid, so I sent nothing.",
+        retry: true,
+      });
+    } else if (input.sellerPayee !== plan.payee) {
+      block.push({
+        why: 'The account the seller asks to be paid now is not the one on this card, so I sent nothing.',
+        retry: false,
+      });
+    }
+  }
+  return block.length
+    ? {
+        decision: 'block',
+        reasons: block.map((b) => b.why),
+        retryable: block.every((b) => b.retry),
+      }
+    : { decision: 'allow', reasons: [], retryable: false };
 }

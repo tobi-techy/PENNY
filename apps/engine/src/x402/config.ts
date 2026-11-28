@@ -81,7 +81,10 @@ function requirementsOf(quote: SellerQuote): Record<string, unknown> | null {
     const fromHeader = decoded ? fromJson(decoded) : null;
     if (fromHeader) return fromHeader;
   }
-  return quote.status === 402 || quote.status === 200 ? fromJson(quote.body) : null;
+  // Only a 402 carries requirements. A 200 is the resource itself, and its body
+  // may hold an `amount` or a `price` field for its own reasons: reading those as
+  // a payment would refuse the boot over a service that charges nothing.
+  return quote.status === 402 ? fromJson(quote.body) : null;
 }
 
 /** The per-payment price, atomic. The seller uses `price.amount`; older ones `amount`. */

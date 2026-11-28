@@ -137,6 +137,12 @@ let payResult: PayOutcome = {
   explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
 };
 let paid: { userId: string; url: string; amountAtomic: string; payTo?: string }[] = [];
+/**
+ * What the seller says now, asked again by the press itself. The card is drawn
+ * from a `surface()` quote; this is the engine-level read the press makes just
+ * before the payer starts, so a test can move the payee between the two.
+ */
+let liveQuote: ServiceQuote = QUOTE;
 
 const payAgent: PayAgent = async (input) => {
   paid.push(input);
@@ -183,6 +189,7 @@ beforeAll(async () => {
       x402Pay: payAgent,
       concordium: engineClient,
       x402PayCeilingAtomic: '1000000',
+      x402: { serviceUrl: SERVICE, quote: async () => liveQuote },
     },
   });
   u = await enrolledUser(t);
@@ -279,6 +286,13 @@ describe('reading the question before the model sees it', () => {
     expect(trustAsk(PENNY_BADGE)).toEqual({ kind: 'badge', subject: PENNY_BADGE });
     expect(trustAsk(`check ${OWNER} for me`)).toEqual({ kind: 'badge', subject: OWNER });
     expect(isAccountAddress(OWNER)).toBe(true);
+  });
+
+  test('a crew name after "penny," is the subject of the price question', () => {
+    // Addressing Penny first is the usual form in a group thread; the question is
+    // still about guard's price, and the card it draws must be guard's.
+    expect(trustAsk('penny, what does guard charge?')).toEqual({ kind: 'quote', subject: 'guard' });
+    expect(trustAsk('penny, is guard legit?')).toEqual({ kind: 'badge', subject: 'guard' });
   });
 
   test('a price for another agent is a quote, the market is not', () => {
@@ -464,6 +478,41 @@ describe('the quote card: the press is what pays', () => {
     expect(reply).toContain('approve');
   });
 
+  test('a valid badge on an agent this build does not pay is refused as that, not as a bad badge', async () => {
+    // The interesting judge path: someone else's agent with a live badge, whose
+    // token is not one of the four this build is set up to pay. The refusal has to
+    // name the allowlist, or it says "its badge is valid on chain" and refuses for
+    // that reason.
+    const stranger = {
+      async verifyOwner(account: string) {
+        // tokenId 4242 and a token address outside `config/concordium-agents.json`:
+        // a live badge on an agent this build was never set up to pay.
+        const mine = {
+          ...(record('JyzXwQd81dn3JwiAs6agkz') as object),
+          badgeValid: true,
+          tokenId: 4242,
+        };
+        return {
+          verdict: 'verified',
+          badge: '',
+          network: 'testnet',
+          checkedAt: new Date().toISOString(),
+          check: record('JyzXwQd81dn3JwiAs6agkz'),
+          account,
+          agents: [mine],
+          validCount: 1,
+          invalidCount: 0,
+        };
+      },
+    } as unknown as ConcordiumClient;
+
+    const reply = await surface({ client: stranger }).answer(u.userId, u.space, { kind: 'quote' });
+    const row = await cardOf(lastToken());
+    expect(row.buttons.map((b) => b.id)).not.toContain('pay_agent');
+    expect(reply).toContain("isn't one of the agents this build is set up to pay");
+    expect(copyOf(row)).toContain("isn't one of the agents this build is set up to pay");
+  });
+
   test('the card says the most one payment can be before the press', async () => {
     await surface({ ceilingAtomic: '1000000' }).answer(u.userId, u.space, { kind: 'quote' });
     const row = await cardOf(lastToken());
@@ -507,6 +556,75 @@ describe('the quote card: the press is what pays', () => {
     const again = await press(token, 'pay_agent');
     expect([404, 409]).toContain(again.status);
     expect(paid).toHaveLength(1);
+  });
+
+  test('a seller that moves its payee after the card is drawn is not paid', async () => {
+    paid = [];
+    payResult = {
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    expect((await cardOf(token)).buttons).toContainEqual({
+      id: 'pay_agent',
+      label: 'Approve and pay 0.25 CCD',
+      action: 'pay',
+    });
+    // The card still names OWNER; the seller now asks for somewhere else.
+    liveQuote = { ...QUOTE, payTo: '4NmiXhD9VvJmBqPLZC2qmCzD5nkVXH1GkcGSyFfvh2yBEXVJZc' };
+    try {
+      const res = await press(token, 'pay_agent');
+      expect(res.status).toBe(200);
+      // Nothing reached the payer: the press refused before it started.
+      expect(paid).toEqual([]);
+      const row = await cardOf(token);
+      expect(row.state).toBe('failed');
+      expect(copyOf(row)).toContain('not the one on this card');
+      expect(row.lines).toContainEqual({ label: 'Paid', value: 'nothing' });
+    } finally {
+      liveQuote = QUOTE;
+    }
+  });
+
+  test('a registry outage at press time leaves the card pressable, and the retry pays', async () => {
+    paid = [];
+    payResult = {
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    liveVerdict = 'unavailable';
+    try {
+      const first = await press(token, 'pay_agent');
+      expect(first.status).toBe(200);
+      // Nothing moved, nothing was claimed, and the button is still there: a
+      // registry that did not answer is expected to answer next time.
+      expect(paid).toEqual([]);
+      const blocked = await cardOf(token);
+      expect(blocked.state).toBe('ready');
+      expect(blocked.buttons.map((b) => b.id)).toContain('pay_agent');
+      expect(blocked.statusLine).toContain('press again');
+      expect(copyOf(blocked)).toContain("the registry didn't answer");
+      expect(blocked.lines.filter((l) => l.label === 'Why')).toHaveLength(1);
+    } finally {
+      liveVerdict = 'verified';
+    }
+
+    const retry = await press(token, 'pay_agent');
+    expect(retry.status).toBe(200);
+    expect(paid).toHaveLength(1);
+    const done = await cardOf(token);
+    expect(done.state).toBe('done');
+    expect(copyOf(done)).toContain(TX);
+    expect(done.lines).toContainEqual({ label: 'Paid', value: '0.25 CCD' });
   });
 
   test('a payment the facilitator refuses leaves the card failed with its reason', async () => {
@@ -792,6 +910,78 @@ describe('a pay plan says exactly what it pays', () => {
       now: at,
       ceilingAtomic: '1000000',
     });
-    expect(allowed).toEqual({ decision: 'allow', reasons: [] });
+    expect(allowed).toEqual({ decision: 'allow', reasons: [], retryable: false });
+  });
+
+  test('a registry that did not answer is a retry, not a verdict on the badge', () => {
+    const at = new Date('2026-11-05T19:05:00Z');
+    const badge = {
+      payee: OWNER,
+      state: 'unavailable' as const,
+      why: 'the registry did not answer',
+      agent: null,
+      badge: null,
+      validCount: 0,
+      total: 0,
+      checkedAt: new Date('2026-11-05T19:04:00Z'),
+    };
+    const outage = evaluatePayAgent({ plan: plan(), badge, now: at });
+    expect(outage.decision).toBe('block');
+    expect(outage.reasons.join(' ')).toContain('the registry did not answer');
+    // The one state that clears itself: the person can press the same card again.
+    expect(outage.retryable).toBe(true);
+
+    const revoked = evaluatePayAgent({
+      plan: plan(),
+      badge: { ...badge, state: 'invalid', why: 'its badge is not valid now' },
+      now: at,
+    });
+    expect(revoked.decision).toBe('block');
+    expect(revoked.retryable).toBe(false);
+
+    const stale = evaluatePayAgent({
+      plan: plan(),
+      badge: { ...badge, state: 'valid', why: 'its badge is valid on chain' },
+      now: new Date(new Date(plan().expiresAt).getTime() + 1),
+    });
+    expect(stale.reasons.join(' ')).toContain('too old to pay');
+    expect(stale.retryable).toBe(false);
+  });
+
+  test('a seller that asks for a different account at press time is not paid', () => {
+    const valid = {
+      payee: OWNER,
+      state: 'valid' as const,
+      why: 'its badge is valid on chain',
+      agent: { name: 'Penny', badge: PENNY_BADGE },
+      badge: PENNY_BADGE,
+      validCount: 1,
+      total: 1,
+      checkedAt: new Date('2026-11-05T19:00:00Z'),
+    };
+    const at = new Date('2026-11-05T19:05:00Z');
+    const base = { plan: plan(), badge: valid, now: at, ceilingAtomic: '1000000' };
+    expect(evaluatePayAgent({ ...base, sellerPayee: OWNER })).toEqual({
+      decision: 'allow',
+      reasons: [],
+      retryable: false,
+    });
+    // A payee the seller moved after the card was drawn, and a seller that cannot
+    // be asked at all: both stop the press instead of paying a new account.
+    const moved = evaluatePayAgent({
+      ...base,
+      sellerPayee: '4NmiXhD9VvJmBqPLZC2qmCzD5nkVXH1GkcGSyFfvh2yBEXVJZc',
+    });
+    expect(moved.decision).toBe('block');
+    expect(moved.reasons.join(' ')).toContain('not the one on this card');
+    const unreachable = evaluatePayAgent({ ...base, sellerPayee: null });
+    expect(unreachable.decision).toBe('block');
+    expect(unreachable.reasons.join(' ')).toContain("couldn't confirm which account");
+    // Nothing read the seller: the card's own payee is all there is to compare.
+    expect(evaluatePayAgent(base)).toEqual({ decision: 'allow', reasons: [], retryable: false });
+    // A seller that could not be asked is a check that did not run, not a payee
+    // that moved; only the moved payee is final.
+    expect(unreachable.retryable).toBe(true);
+    expect(moved.retryable).toBe(false);
   });
 });

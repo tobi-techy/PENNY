@@ -337,6 +337,9 @@ export function createEngine(d: EngineDeps) {
     timeZone,
     now,
   });
+  // The quote read the press makes just before it pays, kept apart so the
+  // closure below holds a reader rather than a possibly-absent dep.
+  const sellerQuote = d.x402;
   // One registry read for the passports, the badge cards and the pay gate: all
   // three read the same pinned agent cards, and the parse is cached per mtime.
   const passportDeps = {
@@ -356,6 +359,17 @@ export function createEngine(d: EngineDeps) {
     payeeBadge: (account) =>
       readPayeeBadge(d.concordium, account, loadRegistry(passportDeps)?.agents ?? [], now),
     ...(d.x402PayCeilingAtomic ? { payCeilingAtomic: d.x402PayCeilingAtomic } : {}),
+    // The press asks the seller again which account it wants paid, through the
+    // same quote reader the card was drawn from. A quote that no longer asks for
+    // the card's payee stops the payment instead of paying the new account.
+    ...(sellerQuote
+      ? {
+          payeeNow: async (url: string) => {
+            const q = await sellerQuote.quote(url);
+            return q.ok && q.needsPayment ? q.payTo : null;
+          },
+        }
+      : {}),
     // Pay on a found bill becomes the same pay_bill approval Face ID knows how to sign.
     payBill: async ({ userId, billId, space, card }) => {
       const p = await bills.paymentPlan(userId, billId);

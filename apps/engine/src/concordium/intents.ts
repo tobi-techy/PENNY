@@ -46,10 +46,10 @@ const WHO = /\b(who'?s|who is|who runs|who owns|which agent)\b/;
 const PRICE = /\b(quote|quotes|price|cost|costs|charge|charges|fee|x402)\b/;
 
 function crewName(text: string): CrewSlug | null {
-  for (const slug of CREW_SLUGS) {
-    if (new RegExp(`\\b${slug}\\b`).test(text)) return slug;
-  }
-  return null;
+  const named = CREW_SLUGS.filter((slug) => new RegExp(`\\b${slug}\\b`).test(text));
+  // "penny, what does guard charge?" is how a group thread addresses her: when a
+  // second crew name is in the message, that name is the subject, not hers.
+  return named.find((slug) => slug !== 'penny') ?? named[0] ?? null;
 }
 
 /**

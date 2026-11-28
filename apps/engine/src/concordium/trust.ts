@@ -289,8 +289,16 @@ export class TrustSurface {
         : null;
     if (!plan) {
       // Not payable: say which account and what the registry said about it, and
-      // offer no button at all. A pay card is only ever drawn for a live badge.
-      const why = badge.why;
+      // offer no button at all. A pay card is only ever drawn for a live badge,
+      // so the reason has to name the thing that actually stopped it: a valid
+      // badge on an agent outside the four this build is set up to pay, or an
+      // amount the plan will not carry, is not an invalid badge.
+      const why =
+        badge.state !== 'valid'
+          ? badge.why
+          : badge.agent
+            ? "the amount on that quote isn't one I can pay"
+            : "its badge is valid, but it isn't one of the agents this build is set up to pay";
       await this.d.sender.send({
         userId,
         space,
