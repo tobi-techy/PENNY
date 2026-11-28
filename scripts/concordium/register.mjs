@@ -893,7 +893,6 @@ async function main() {
 }
 
 export {
-  REGISTRY,
   accountFor,
   badgeFor,
   balance,
@@ -910,6 +909,7 @@ export {
   log,
   mcpTool,
   pinAgent,
+  REGISTRY,
   readChain,
   registerAgent,
   saveSeed,
@@ -919,8 +919,7 @@ export {
 
 // Importable: scripts/concordium/provision-testnet.mjs reuses these stages
 // instead of keeping a second copy of identity issuance and credential deploy.
-const invokedDirectly =
-  process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
+const invokedDirectly = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 
 if (invokedDirectly) {
   try {

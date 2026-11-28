@@ -16,5 +16,7 @@ regex = '''sk-[A-Za-z0-9]{32,}'''
 tags = ["nearai", "key"]
 
 [allowlist]
-description = "test fixtures use obviously fake values; nearai-attestation holds public TEE evidence (quotes, public signing keys, NVIDIA NRAS verdict JWTs), no secrets"
+description = "test fixtures use obviously fake values; nearai-attestation holds public TEE evidence (quotes, public signing keys, NVIDIA NRAS verdict JWTs), no secrets; Concordium testnet transaction hashes are 64-hex public chain ids that match generic-api-key, allowed only when they sit under a provenance field name"
 paths = ['''packages/shared/test-vectors/.*''', '''\.env\.example$''', '''apps/engine/test/fixtures/nearai-attestation/.*''']
+regexTarget = "line"
+regexes = ['''"(credentialTx|registerTx|pinTx|transaction|explorer)":\s*"[^"]*[0-9a-f]{64}"''']

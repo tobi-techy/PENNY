@@ -167,7 +167,8 @@ const AGENTS = {
       {
         id: 'pay-for-reviews',
         name: 'Pay for a graded service',
-        description: 'Pay a selling agent in CCD on Concordium testnet through x402, capped per payment.',
+        description:
+          'Pay a selling agent in CCD on Concordium testnet through x402, capped per payment.',
         tags: ['payments', 'x402', 'concordium'],
       },
       {
