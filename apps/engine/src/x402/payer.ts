@@ -251,6 +251,7 @@ const NONE_URL = '(none)';
  *   explorer: https://…
  *   reason: <facilitator reason>
  *   no settlement header
+ *   payee_unbadged: <account> is not a badged Concordium agent
  *
  * Only stamped lines count. Everything the payer prints goes through `log()`,
  * which prefixes `[HH:MM:SS]`; the resource body, which the seller writes, is
@@ -273,23 +274,33 @@ export function settlementOfText(stdout: string): Reported | null {
 
   // The decision is the first one printed: a later line cannot overwrite it.
   const at = stamped.findIndex(
-    (l) => /^settled:\s*(yes|no)\b/i.test(l) || /^no settlement header/i.test(l),
+    (l) =>
+      /^settled:\s*(yes|no)\b/i.test(l) ||
+      /^no settlement header/i.test(l) ||
+      /^payee_unbadged:/i.test(l),
   );
   if (at < 0) return null;
   const decision = stamped[at] ?? '';
 
   let settled: 'yes' | 'no' | 'unknown' = 'unknown';
   let txHash: string | null = null;
+  let unbadgedReason: string | null = null;
   const said = /^settled:\s*(yes|no)\b(?:\s*tx\s+(\S+))?/i.exec(decision);
+  const unbadged = /^payee_unbadged:\s*(.+)$/i.exec(decision);
   if (said) {
     settled = said[1]?.toLowerCase() === 'yes' ? 'yes' : 'no';
     if (said[2] && said[2] !== NONE_URL) txHash = said[2];
+  } else if (unbadged?.[1]) {
+    // The child's own payee gate: it refused to sign because the payee's badge
+    // is not valid, which is a refusal with a reason, not an unreadable outcome.
+    settled = 'no';
+    unbadgedReason = unbadged[1].trim();
   }
 
   // Only the two lines the payer prints beside the decision, and only directly
   // after it.
   let explorerUrl: string | null = null;
-  let reason: string | null = null;
+  let reason: string | null = unbadgedReason;
   for (const line of stamped.slice(at + 1)) {
     const e = /^explorer:\s*(\S+)/i.exec(line);
     if (e?.[1]) {
@@ -356,12 +367,12 @@ export class X402Payer {
     if (!existsSync(this.d.scriptPath)) {
       return 'paying another agent needs the payer script at X402_PAY_SCRIPT, which is not there';
     }
-    // services/x402 signs with the account's first key whatever credential it is
-    // handed, so a credential this build names would be silently ignored. Paying
-    // from the wrong key of the same account is still the same account, but a
-    // setting that does nothing is a trap: refuse until the child honours it.
+    // The demo pays from credential 0 and nothing in this build needs another.
+    // A credential number is only meaningful once the payer script derives its
+    // key from it, and this branch's service tree does not: refusing is honest,
+    // where passing it through would be a setting that silently does nothing.
     if (/^\d+$/.test(this.d.credential) && BigInt(this.d.credential) > 0n) {
-      return 'paying another agent signs with credential 0: set X402_PAYER_CREDENTIAL=0 until the payer script takes a credential';
+      return 'paying another agent signs with credential 0 on this build: set X402_PAYER_CREDENTIAL=0';
     }
     if (!/^\d+$/.test(this.d.maxAtomic) || BigInt(this.d.maxAtomic) <= 0n) {
       return 'paying another agent needs X402_MAX_CCD set to a positive amount';

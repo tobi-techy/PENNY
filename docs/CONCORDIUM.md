@@ -236,7 +236,7 @@ that the engine still boots; all of them must be right before a press can pay.
 | `CONCORDIUM_NETWORK` | `PENNY_X402_NETWORK` | `testnet` | `paying another agent runs on testnet only…` |
 | `X402_PAYER_SEED_PATH` | `PENNY_CONCORDIUM_SEED` | none | `…needs X402_PAYER_SEED_PATH set, at a file that exists` |
 | `X402_PAYER_ACCOUNT` | `PENNY_X402_PAYER` | absent → the child's `config.ownerAccount` | n/a (the child refuses an account it cannot sign from) |
-| `X402_PAYER_CREDENTIAL` | `PENNY_X402_PAYER_CREDENTIAL` | `0` | nonzero is refused: the child signs with credential 0 and ignores the setting |
+| `X402_PAYER_CREDENTIAL` | `PENNY_X402_PAYER_CREDENTIAL` | `0` | this branch refuses a nonzero value: its payer script signs with credential 0 |
 | `X402_MAX_CCD` | `PENNY_X402_MAX_PER_PAYMENT` | `0.05` | `…needs X402_MAX_CCD set to a positive amount`, or `over the … CCD ceiling` |
 | `X402_PAY_SCRIPT` | — (the script to run) | `services/x402/src/pay.mjs` | `…needs the payer script at X402_PAY_SCRIPT, which is not there` |
 

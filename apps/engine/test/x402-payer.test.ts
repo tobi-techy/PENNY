@@ -399,6 +399,17 @@ describe('reading the payer report', () => {
     });
   });
 
+  test("the child's payee gate is a refusal with its reason, not an unknown", () => {
+    const stdout = [
+      '[20:11:02] payee_unbadged: 4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM is not a badged Concordium agent on testnet (state: invalid, reason: not in the registry)',
+      '[20:11:02] settled: no tx (none)',
+    ].join('\n');
+    const r = settlementOfText(stdout);
+    expect(r?.settled).toBe('no');
+    expect(r?.txHash).toBeNull();
+    expect(r?.reason).toContain('not a badged Concordium agent');
+  });
+
   test('prose about a settlement is not a settlement', () => {
     expect(settlementOf({ message: 'settled: false' }).settled).toBe('unknown');
     expect(settlementOf({ status: 'ok' }).settled).toBe('unknown');
@@ -499,5 +510,22 @@ describe('the env contract for the payer child', () => {
       ...INHERITED_ENV,
     ]);
     for (const key of Object.keys(f.calls[0]?.env ?? {})) expect(declared.has(key)).toBe(true);
+  });
+});
+
+describe('a child that refuses the payee', () => {
+  test('reaches the card as a refusal naming the payee, and moves nothing', async () => {
+    const f = fakeSpawn({
+      stdout:
+        '[20:11:02] payee_unbadged: guard is not a badged Concordium agent (state: invalid)\n',
+      code: 2,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toContain('not a badged Concordium agent');
   });
 });
