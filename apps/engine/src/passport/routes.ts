@@ -96,6 +96,15 @@ export function resetPassportCache(): void {
   cached = null;
 }
 
+/**
+ * The same registry the passport pages serve, for the badge card in the thread.
+ * Null when there is no usable config, so a caller never reports a badge it
+ * cannot name.
+ */
+export function loadRegistry(d: PassportDeps): RegistryConfig | null {
+  return load(d).config;
+}
+
 export function passportRoutes(d: PassportDeps) {
   const state = () => load(d);
   const bySlug = (slug: string) => state().config?.agents.find((a) => a.slug === slug) ?? null;

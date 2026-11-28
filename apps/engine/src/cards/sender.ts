@@ -189,6 +189,8 @@ export class CardSender {
       channel,
       space: input.space,
       expiresAt: input.expiresAt ?? null,
+      // the bubble says this now; the stored card says it later
+      ...(input.subcaption !== undefined ? { statusLine: input.subcaption.slice(0, 120) } : {}),
     });
     const card = toCardDto(row);
     const url = this.url(tok.token);

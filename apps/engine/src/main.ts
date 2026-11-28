@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { chainAdapterFromEnv, OneClickClient, PriceFeed, toBaseUnits } from '@penny/chain';
 import { ConcordiumClient } from '@penny/concordium';
 import type { LanguageModel } from 'ai';
@@ -10,7 +10,7 @@ import { NearAiEmbedder, nearAiModels } from './brain/model.ts';
 import type { MarketPort } from './brain/registry.ts';
 import { createRegistry, FakeMarket } from './brain/tools.ts';
 import { LangfuseTracer, noopTracer } from './brain/tracing.ts';
-import { quoteService } from './brain/x402.ts';
+import { ccdToAtomic, quoteService } from './brain/x402.ts';
 import { renderCardPng } from './cards/render.ts';
 import { ComposioConnector } from './connectors/composio.ts';
 import { createPgliteDb, createPostgresDb, migratePostgres } from './db/client.ts';
@@ -26,6 +26,7 @@ import { FakeMessaging, type MessagingPort } from './ports/messaging.ts';
 import { RealChain } from './ports/real-chain.ts';
 import { SpectrumMessaging } from './ports/spectrum.ts';
 import { DemoRepo } from './repo/demo.ts';
+import { X402Payer } from './x402/payer.ts';
 
 const env = loadEnv();
 const log = createLogger(env.LOG_LEVEL);
@@ -174,11 +175,30 @@ const concordium =
       })
     : undefined;
 
-// Price checks only. Paying a peer agent is not wired yet; see brain/x402.ts.
+// Price checks for the quote card.
 const x402 =
   env.X402_QUOTE === 'on'
     ? { quote: (url: string) => quoteService(url), serviceUrl: env.X402_SERVICE_URL }
     : undefined;
+
+// Paying happens in Node (`services/x402`), spawned only by the approve press on
+// a quote card. A missing seed or script reaches the person as one sentence, and
+// nothing is spent.
+const repoRoot = join(import.meta.dir, '..', '..', '..');
+const inRepo = (p: string): string => (isAbsolute(p) ? p : join(repoRoot, p));
+const x402MaxAtomic = ccdToAtomic(env.X402_MAX_CCD);
+const payer = new X402Payer({
+  scriptPath: inRepo(env.X402_PAY_SCRIPT),
+  ...(env.X402_PAYER_SEED_PATH ? { seedPath: inRepo(env.X402_PAYER_SEED_PATH) } : {}),
+  credential: env.X402_PAYER_CREDENTIAL,
+  maxAtomic: x402MaxAtomic ?? '0',
+  ...(env.X402_PAYER_ACCOUNT ? { payerAccount: env.X402_PAYER_ACCOUNT } : {}),
+  network: env.CONCORDIUM_NETWORK,
+  env: process.env,
+  cwd: repoRoot,
+  log,
+});
+const x402Pay = (input: { url: string; amountAtomic: string }) => payer.pay(input);
 
 // /demo: demo accounts are never created on chain, so the decorator answers the
 // "is this key on this account" read from enrollment and refuses to broadcast.
@@ -207,6 +227,7 @@ const engine = createEngine({
   market,
   ...(concordium ? { concordium } : {}),
   ...(x402 ? { x402 } : {}),
+  ...(x402MaxAtomic ? { x402Pay } : {}),
   ...(invest ? { invest } : {}),
   relayerMaxDepositYocto,
   registry: createRegistry(),

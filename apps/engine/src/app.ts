@@ -20,6 +20,7 @@ import { noopTracer, type Tracer } from './brain/tracing.ts';
 import { CardActions } from './cards/actions.ts';
 import { CardSender, toCardDto } from './cards/sender.ts';
 import { CommitmentsService } from './commitments/service.ts';
+import { TrustSurface } from './concordium/trust.ts';
 import type { ConnectorPort } from './connectors/composio.ts';
 import type { Db } from './db/client.ts';
 import { EnrollService } from './devices/enroll.ts';
@@ -76,6 +77,11 @@ export type EngineDeps = {
     quote: (url: string) => Promise<import('./brain/x402.ts').ServiceQuote>;
     serviceUrl: string;
   };
+  /**
+   * Pays a quoted x402 price from the approve press. Absent when the payer is
+   * not configured; never reachable from a model-callable tool.
+   */
+  x402Pay?: import('./x402/payer.ts').PayAgent;
   /** Path to config/concordium-agents.json. Defaults to the repo copy. */
   concordiumConfigPath?: string;
   /** Directory holding agents/<slug>/agent-card.json. Defaults to the repo copy. */
@@ -331,6 +337,7 @@ export function createEngine(d: EngineDeps) {
     approvals,
     reminders: repos.reminders,
     bots: repos.bots,
+    ...(d.x402Pay ? { payAgent: d.x402Pay } : {}),
     // Pay on a found bill becomes the same pay_bill approval Face ID knows how to sign.
     payBill: async ({ userId, billId, space, card }) => {
       const p = await bills.paymentPlan(userId, billId);
@@ -543,13 +550,16 @@ export function createEngine(d: EngineDeps) {
     const label = APP_LABELS[c.req.query('app') ?? ''] ?? 'Your app';
     return c.html(CONNECTED_HTML.replaceAll('{{app}}', label));
   });
+  // One registry read for the passports and the badge cards: both hash the same
+  // pinned agent cards, and the parse is cached per config mtime.
+  const passportDeps = {
+    configPath: d.concordiumConfigPath ?? join(repoRoot, 'config/concordium-agents.json'),
+    agentsDir: d.agentsDir ?? join(repoRoot, 'agents'),
+    log: d.log,
+  };
   // Public passports for the registered crew. Read-only, no user data.
   if (d.passport !== false) {
-    const passport = passportRoutes({
-      configPath: d.concordiumConfigPath ?? join(repoRoot, 'config/concordium-agents.json'),
-      agentsDir: d.agentsDir ?? join(repoRoot, 'agents'),
-      log: d.log,
-    });
+    const passport = passportRoutes(passportDeps);
     app.use('/agents', passportHeaders());
     app.use('/agents/*', passportHeaders());
     app.use('/.well-known/*', passportHeaders());
@@ -586,6 +596,14 @@ export function createEngine(d: EngineDeps) {
     publicBaseUrl: d.publicBaseUrl,
     approvals,
     proactive,
+    trust: new TrustSurface({
+      sender: cardSender,
+      publicBaseUrl: d.publicBaseUrl,
+      passport: passportDeps,
+      ...(d.concordium ? { concordium: d.concordium } : {}),
+      ...(d.x402 ? { x402: d.x402 } : {}),
+      log: d.log,
+    }),
   };
   app.route(
     '/',

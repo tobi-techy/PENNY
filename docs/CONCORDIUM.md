@@ -1,6 +1,6 @@
 # Penny on Concordium: accountability layer plan
 
-Status: **plan plus a completed registration spike**. The four badges are live on testnet. The engine has a read-only `verify_agent` tool (off by default, `CONCORDIUM_VERIFY=on` turns it on) and public passport pages at `/agents`. Approval-card facts and the CIS-8 binding are still open. This document does not change `ARCHITECTURE.md` or `SECURITY.md`. If implementation would change either contract, propose that doc change first.
+Status: **plan plus a completed registration spike**. The four badges are live on testnet. The engine has a read-only `verify_agent` tool (off by default, `CONCORDIUM_VERIFY=on` turns it on) and public passport pages at `/agents`. Approval-card facts are still open; Penny's operator NEAR key is bound through CIS-8 on testnet and reads back `Active` (§5.3). This document does not change `ARCHITECTURE.md` or `SECURITY.md`. If implementation would change either contract, propose that doc change first.
 
 Hackathon: Concordium Trusted Agents (Encode Club), build window 19 Nov to 9 Dec 2026.
 Decision: NEAR remains the money rail. Concordium is the identity and accountability rail.
@@ -22,7 +22,7 @@ Every badge returns `badge_valid: true` with zero issues, including `hash_matche
 
 One caveat:
 
-- CIS-8 is not bound yet because no operator NEAR key is present in this environment.
+- The binding is done, so this is read back rather than assumed. On 28 Nov 2026 the registry returned `owner_of_key` for `near:testnet` key `be83f8c7…617a` as owner `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, `proof_scheme: solana-ed25519`, metadata `near_account = penny-tobi.testnet`, `status: Active`, `last_updated 2026-11-16T12:45:12Z`. `agent_by_external_reference` on `<12801,0>` with that key returned token `1169`, badge `JyP9Wd81dn3JwiAs6agks`, the Penny card URI, and `metadata_hash_hex 3484d6ce…`. What is still missing is the card side: the Agent Card does not carry the external reference (§5.3), so the lookup works from the registry outwards, not from a fetched card inwards.
 
 ## 1. What we are building
 

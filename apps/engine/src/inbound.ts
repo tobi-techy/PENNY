@@ -2,6 +2,8 @@ import type { SpectrumMessagesEvent } from '@penny/shared';
 import type { ApprovalService } from './approvals/service.ts';
 import type { Crew } from './brain/crew.ts';
 import { FOLLOWUP_COMMAND_REPLY, type FollowUpMode, followupCommand } from './brain/followup.ts';
+import { trustAsk } from './concordium/intents.ts';
+import type { TrustSurface } from './concordium/trust.ts';
 import type { RateLimiter } from './http/security.ts';
 import type { Logger } from './lib/logger.ts';
 import { hasEmoji, stripEmoji, stripExternalLinks, toPlainText, urlsIn } from './lib/plain-text.ts';
@@ -21,6 +23,8 @@ export type InboundDeps = {
   log: Logger;
   /** Freeze / unfreeze. Absent in a few unit tests. */
   approvals?: ApprovalService;
+  /** Badge checks and peer prices, answered from the registry without the model. */
+  trust?: TrustSurface;
   /** Open-loop tracking and quiet/normal/eager commands. Absent in unit tests. */
   proactive?: {
     setMode(userId: string, mode: FollowUpMode): Promise<void>;
@@ -36,6 +40,8 @@ export const FREEZE_REPLY =
 export const UNFREEZE_REPLY = "to unfreeze, confirm it's you with Face ID on the card.";
 export const UNFROZEN_REPLY = "unfrozen. there were no keys to switch back on, so you're set.";
 export const NOT_FROZEN_REPLY = "penny isn't frozen. you're good.";
+
+export const TRUST_FAILED_REPLY = "i couldn't look that up just now. try again in a moment.";
 
 /** "freeze" / "unfreeze" are commands, never sent to the model. */
 export function freezeCommand(text: string): 'freeze' | 'unfreeze' | null {
@@ -55,6 +61,41 @@ export function connectRequest(text: string): 'gmail' | 'github' | null {
   if (/\bgithub\b/i.test(text)) return 'github';
   if (/\bgmail\b|\bmail\b|\bemail\b|\binbox\b/i.test(text)) return 'gmail';
   return null;
+}
+
+/**
+ * Sends a reply as a few short bubbles, one thought each. A failure after the
+ * first bubble keeps the partial delivery: a redelivery would repeat it.
+ */
+async function sendBubbles(
+  d: InboundDeps,
+  space: SpaceRef,
+  conversationId: string,
+  reply: string,
+): Promise<string[]> {
+  const parts = shapeReply(reply);
+  if (!parts.length) parts.push('on it.');
+  let sentAny = false;
+  for (const part of parts) {
+    try {
+      await d.messaging.sendText(space, part);
+    } catch (e) {
+      // If the first bubble failed, let the webhook redeliver and retry the
+      // turn. Once one bubble is out, a redelivery would repeat it, so keep the
+      // partial delivery and log the rest.
+      if (!sentAny) throw e;
+      d.log.warn({ userId: 'bubble', err: (e as Error).name }, 'later reply bubble failed');
+      continue;
+    }
+    sentAny = true;
+    try {
+      await d.messages.add({ conversationId, direction: 'outbound', text: part });
+    } catch (e) {
+      // The text is already out; never resend it only because history failed.
+      d.log.warn({ userId: 'bubble', err: (e as Error).name }, 'reply history write failed');
+    }
+  }
+  return parts;
 }
 
 /** Handles one verified, deduped Spectrum `messages` event. Runs after the 200 is sent. */
@@ -131,6 +172,25 @@ export async function handleInbound(d: InboundDeps, evt: SpectrumMessagesEvent):
     if (!answer) return;
   }
 
+  // A badge check or a peer price is answered from the registry and the quote,
+  // never by the model: the demo has to get these exact every time. Same rule as
+  // freeze and connect, so the question never reaches the model.
+  const ask = trustAsk(text);
+  if (ask && d.trust) {
+    await d.messaging.startTyping(space);
+    let line: string;
+    try {
+      line = await d.trust.answer(user.id, space, ask);
+    } catch (e) {
+      d.log.warn({ userId: user.id, err: (e as Error).name }, 'trust answer failed');
+      line = TRUST_FAILED_REPLY;
+    } finally {
+      await d.messaging.stopTyping(space);
+    }
+    await sendBubbles(d, space, conversationId, line);
+    return;
+  }
+
   const device = await d.users.activeDevice(user.id);
   // iMessage shows Penny typing while the crew thinks. Stops even on a throw.
   const r = await (async () => {
@@ -173,29 +233,7 @@ export async function handleInbound(d: InboundDeps, evt: SpectrumMessagesEvent):
   // Penny mirrors emoji only when the user used one first; otherwise drop them.
   const styled = hasEmoji(text) ? linked : stripEmoji(linked);
   const reply = connectLine || styled;
-  // One thought per bubble. Long answers become a few short texts, not a wall.
-  const parts = shapeReply(reply);
-  if (!parts.length) parts.push('on it.');
-  let sentAny = false;
-  for (const part of parts) {
-    try {
-      await d.messaging.sendText(space, part);
-    } catch (e) {
-      // If the first bubble failed, let the webhook redeliver and retry the
-      // turn. Once one bubble is out, a redelivery would repeat it, so keep
-      // the partial delivery and log the rest.
-      if (!sentAny) throw e;
-      d.log.warn({ userId: user.id, err: (e as Error).name }, 'later reply bubble failed');
-      continue;
-    }
-    sentAny = true;
-    try {
-      await d.messages.add({ conversationId, direction: 'outbound', text: part });
-    } catch (e) {
-      // The text is already out; never resend it only because history failed.
-      d.log.warn({ userId: user.id, err: (e as Error).name }, 'reply history write failed');
-    }
-  }
+  const parts = await sendBubbles(d, space, conversationId, reply);
   // Background: remember durable facts and note what is still open. Never delays
   // the reply.
   void d.crew.learnFromTurn(user.id, text, parts.join(' '));

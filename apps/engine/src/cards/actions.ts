@@ -1,4 +1,4 @@
-import { type Card, WritePlan } from '@penny/shared';
+import { type Card, type CardButton, type CardLine, WritePlan } from '@penny/shared';
 import {
   AFTER_EXPIRY_BUTTON_MS,
   ApprovalError,
@@ -8,8 +8,19 @@ import { sha256Hex } from '../lib/crypto.ts';
 import type { Logger } from '../lib/logger.ts';
 import type { BotsRepo } from '../repo/bots.ts';
 import type { CardRow, CardsRepo, RemindersRepo } from '../repo/cards.ts';
+import type { PayAgent } from '../x402/payer.ts';
 import { needsApproval } from './policy.ts';
 import { type CardSender, toCardDto } from './sender.ts';
+
+function safeUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? raw : null;
+  } catch {
+    return null;
+  }
+}
 
 export type PressResult = {
   card: Card;
@@ -42,6 +53,12 @@ export class CardActions {
         space: NonNullable<CardRow['space']>;
         card: CardRow;
       }) => Promise<{ decision: string; reasons?: string[] }>;
+      /**
+       * Pay a peer agent the price on a quote card. Wired straight to the x402
+       * payer; it is the only thing that moves CCD without Face ID, and the
+       * only caller is the approve press below.
+       */
+      payAgent?: PayAgent;
       /** Mark a saved bill not mine, without touching money. */
       dismissBill?: (userId: string, billId: string) => Promise<{ ok: boolean; error?: string }>;
       now: () => Date;
@@ -75,6 +92,8 @@ export class CardActions {
       throw new ApprovalError(409, 'use_face_id', 'approve with Face ID');
     }
     if (button.action === 'pay') {
+      const x402Url = typeof payload.x402Url === 'string' ? payload.x402Url : null;
+      if (x402Url) return this.payQuoted(row, x402Url, payload);
       const billId = typeof payload.billId === 'string' ? payload.billId : null;
       if (!billId || !row.space || !this.d.payBill) {
         throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
@@ -212,6 +231,68 @@ export class CardActions {
       default:
         throw new ApprovalError(400, 'unknown_action', 'unknown button');
     }
+  }
+
+  /**
+   * Pay what a quote card asked for. The press is the person's authorisation, so
+   * there is no Face ID step: nothing here signs with a device key and Guard is
+   * not involved. The payer keeps its own ceiling, and a settlement is reported
+   * only from the receipt the payer handed back.
+   */
+  private async payQuoted(
+    row: CardRow,
+    url: string,
+    payload: Record<string, unknown>,
+  ): Promise<PressResult> {
+    const payAgent = this.d.payAgent;
+    if (!payAgent) throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
+    const quote = (payload.x402Quote ?? {}) as Record<string, unknown>;
+    const amountAtomic = typeof quote.amountAtomic === 'string' ? quote.amountAtomic : '';
+    if (!amountAtomic) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
+    // One press pays once: a second tap while this one is in flight moves nothing.
+    if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
+      throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
+    }
+    const r = await payAgent({ userId: row.userId, url, amountAtomic });
+    if (!r.ok) {
+      const failed = await this.d.sender.update(
+        row.id,
+        {
+          state: 'failed',
+          title: "Couldn't pay that agent",
+          lines: [
+            { label: 'Why', value: r.reason.slice(0, 120) },
+            { label: 'Paid', value: 'nothing' },
+          ],
+          buttons: [],
+        },
+        { subcaption: r.reason.slice(0, 120) },
+      );
+      return { card: failed ?? toCardDto(row) };
+    }
+    const receipt = safeUrl(r.explorerUrl);
+    const lines: CardLine[] = [
+      { label: 'Paid', value: `${r.price} CCD`.slice(0, 120) },
+      { label: 'Settlement', value: r.txHash.slice(0, 120) },
+      ...(receipt ? [{ label: 'Receipt', value: receipt.slice(0, 120) } satisfies CardLine] : []),
+    ];
+    const buttons: CardButton[] = receipt
+      ? [{ id: 'receipt', label: 'Open receipt', action: 'open', value: receipt }]
+      : [];
+    const card = await this.d.sender.update(
+      row.id,
+      {
+        state: 'done',
+        type: 'done',
+        title: 'Paid the other agent',
+        amount: `${r.price} CCD`.slice(0, 40),
+        lines,
+        buttons,
+        ...(receipt ? { receiptUrl: receipt } : {}),
+      },
+      { subcaption: 'settled.' },
+    );
+    return { card: card ?? toCardDto(row) };
   }
 
   /** Edit a draft's text. No Face ID: nothing is sent until Send + Face ID. */

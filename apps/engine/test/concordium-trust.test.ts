@@ -1,0 +1,516 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
+import type { ConcordiumClient } from '@penny/concordium';
+import type { ServiceQuote } from '../src/brain/x402.ts';
+import { isAccountAddress, trustAsk } from '../src/concordium/intents.ts';
+import { TrustSurface } from '../src/concordium/trust.ts';
+import { handleInbound } from '../src/inbound.ts';
+import { sha256Hex } from '../src/lib/crypto.ts';
+import { createLogger } from '../src/lib/logger.ts';
+import type { PassportDeps } from '../src/passport/routes.ts';
+import type { PayAgent, PayOutcome } from '../src/x402/payer.ts';
+import {
+  enrolledUser,
+  idemKey,
+  makeEngine,
+  scriptedModel,
+  type TestEngine,
+  tokenFromUrl,
+} from './helpers.ts';
+
+const ROOT = join(import.meta.dir, '..', '..', '..');
+const OWNER = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
+const PENNY_BADGE = 'JyP9Wd81dn3JwiAs6agks';
+const SERVICE = 'https://guard.test/guard/review?topic=acme-ltd';
+const TX = 'd'.repeat(64);
+
+/** Words that must never reach a person. Card copy and replies are read, not parsed. */
+const PLAIN = /\b(transactions?|signature|nonce|gas|relayer|ed25519)\b/i;
+
+const passport: PassportDeps = {
+  configPath: join(ROOT, 'config', 'concordium-agents.json'),
+  agentsDir: join(ROOT, 'agents'),
+  log: { warn: () => {} },
+};
+
+const QUOTE: ServiceQuote = {
+  ok: true,
+  status: 402,
+  needsPayment: true,
+  network: 'concordium-testnet',
+  scheme: 'exact',
+  payTo: OWNER,
+  amountAtomic: '250000',
+  amountCcd: '0.25',
+  asset: 'CCD',
+  description: 'one guarded review',
+};
+
+type BadgeVerdict = 'verified' | 'invalid' | 'revoked' | 'unknown' | 'unavailable';
+
+function record(badge: string) {
+  return {
+    tokenId: 1169,
+    tokenAddress: badge,
+    agentUri: 'https://penny-passport.vercel.app/agents/penny/agent-card.json',
+    ownerAccount: OWNER,
+    status: 'Active',
+    badgeValid: true,
+    checks: {},
+    issues: [],
+    network: 'testnet',
+    raw: {},
+  } as never;
+}
+
+/** The registry client, answering without a network. */
+function fakeClient(opts: { verdict?: BadgeVerdict; throws?: boolean } = {}) {
+  const checked: string[] = [];
+  const client = {
+    async verifyBadge(id: string) {
+      checked.push(id);
+      if (opts.throws) throw new Error('registry unreachable');
+      return {
+        verdict: opts.verdict ?? 'verified',
+        badge: id,
+        network: 'testnet',
+        checkedAt: '2026-11-28T00:00:00.000Z',
+        check: record(id),
+      };
+    },
+    async verifyOwner(account: string) {
+      if (opts.throws) throw new Error('registry unreachable');
+      return {
+        verdict: opts.verdict ?? 'verified',
+        badge: '',
+        network: 'testnet',
+        checkedAt: '2026-11-28T00:00:00.000Z',
+        check: record(PENNY_BADGE),
+        account,
+        agents: [record(PENNY_BADGE), record('JyP9WeDVZoYEmqQfdWWtd')],
+        validCount: 2,
+        invalidCount: 0,
+      };
+    },
+  } as unknown as ConcordiumClient;
+  return { client, checked };
+}
+
+let t: TestEngine;
+let u: Awaited<ReturnType<typeof enrolledUser>>;
+let chatCalls: () => number;
+/** What the payer would answer on the next press. */
+let payResult: PayOutcome = {
+  ok: true,
+  price: '0.25',
+  payee: OWNER,
+  txHash: TX,
+  explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+};
+let paid: { userId: string; url: string; amountAtomic: string }[] = [];
+
+const payAgent: PayAgent = async (input) => {
+  paid.push(input);
+  return payResult;
+};
+
+function surface(
+  over: {
+    client?: ConcordiumClient | undefined;
+    quote?: ServiceQuote | (() => Promise<ServiceQuote>);
+    serviceUrl?: string | null;
+  } = {},
+): TrustSurface {
+  const q = over.quote;
+  return new TrustSurface({
+    sender: t.engine.services.cards,
+    publicBaseUrl: 'https://penny.test',
+    passport,
+    ...(over.client === undefined && 'client' in over
+      ? {}
+      : { concordium: over.client ?? fakeClient().client }),
+    ...(over.serviceUrl === null
+      ? {}
+      : {
+          x402: {
+            serviceUrl: over.serviceUrl ?? SERVICE,
+            quote: async () => (typeof q === 'function' ? q() : (q ?? QUOTE)),
+          },
+        }),
+    log: createLogger('silent'),
+  });
+}
+
+beforeAll(async () => {
+  const chat = scriptedModel([{ text: 'the model should not be here' }]);
+  chatCalls = chat.calls;
+  t = await makeEngine({ chat, extra: { sleep: async () => {}, x402Pay: payAgent } });
+  u = await enrolledUser(t);
+}, 120_000);
+
+afterAll(async () => {
+  await t?.db.close();
+});
+
+const press = (token: string, buttonId: string) =>
+  t.engine.app.request(`/v1/cards/by-token/${token}/press`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'idempotency-key': idemKey() },
+    body: JSON.stringify({ buttonId }),
+  });
+
+/** The newest card's token, from a live card bubble or a link card text. */
+function lastToken(): string {
+  const live = tokenFromUrl(t.messaging.cards.at(-1)?.card.url);
+  return live || tokenFromUrl(t.messaging.texts.at(-1)?.text);
+}
+
+async function cardOf(token: string) {
+  const row = await t.engine.repos.cards.byTokenHash(sha256Hex(token));
+  if (!row) throw new Error('no card stored for that token');
+  return row;
+}
+
+/** What the person is actually asked to look at. */
+function copyOf(row: Awaited<ReturnType<typeof cardOf>>): string {
+  return [
+    row.title,
+    row.amount ?? '',
+    ...row.lines.map((l) => `${l.label}: ${l.value}`),
+    row.statusLine ?? '',
+  ].join(' | ');
+}
+
+function inboundDeps(trust: TrustSurface) {
+  const e = t.engine;
+  return {
+    users: e.repos.users,
+    messages: e.repos.messages,
+    crew: e.services.crew,
+    onboarding: e.services.onboarding,
+    messaging: t.messaging,
+    userLimiter: { take: () => 0 } as never,
+    log: createLogger('silent'),
+    approvals: e.services.approvals,
+    trust,
+  };
+}
+
+let seq = 0;
+function inbound(text: string) {
+  seq += 1;
+  return {
+    event: 'messages',
+    space: { id: `any;-;${u.space.userHandle}`, platform: 'imessage', type: 'dm' },
+    message: {
+      id: `msg-trust-${seq}`,
+      platform: 'imessage',
+      direction: 'inbound',
+      timestamp: new Date().toISOString(),
+      sender: { id: u.space.userHandle, platform: 'imessage' },
+      content: { type: 'text', text },
+    },
+  } as never;
+}
+
+describe('reading the question before the model sees it', () => {
+  test('a crew name with a question about trust is a badge check', () => {
+    expect(trustAsk('who is behind guard?')).toEqual({ kind: 'badge', subject: 'guard' });
+    expect(trustAsk('is penny legit?')).toEqual({ kind: 'badge', subject: 'penny' });
+    expect(trustAsk('show me invest’s badge')).toEqual({ kind: 'badge', subject: 'invest' });
+  });
+
+  test('a typed badge id or account is a lookup, read case-sensitively', () => {
+    expect(trustAsk(PENNY_BADGE)).toEqual({ kind: 'badge', subject: PENNY_BADGE });
+    expect(trustAsk(`check ${OWNER} for me`)).toEqual({ kind: 'badge', subject: OWNER });
+    expect(isAccountAddress(OWNER)).toBe(true);
+  });
+
+  test('a price for another agent is a quote, the market is not', () => {
+    expect(trustAsk('what does guard charge?')).toEqual({ kind: 'quote' });
+    expect(trustAsk('how much does the review agent cost?')).toEqual({ kind: 'quote' });
+    expect(trustAsk('what is the price of near?')).toBeNull();
+    expect(trustAsk('what does eth cost today')).toBeNull();
+  });
+
+  test('money and mail questions are not badge questions', () => {
+    expect(trustAsk('send $25 to amara.testnet for the tap fix')).toBeNull();
+    expect(trustAsk('what is my balance?')).toBeNull();
+    expect(trustAsk('how much rent do i owe?')).toBeNull();
+    expect(trustAsk('is my inbox real')).toBeNull();
+  });
+});
+
+describe('a badge check answers with what the registry says', () => {
+  test('the crew badge card shows the badge, owner, pin and passport link', async () => {
+    const { client, checked } = fakeClient();
+    const reply = await surface({ client }).answer(u.userId, u.space, {
+      kind: 'badge',
+      subject: 'penny',
+    });
+
+    expect(checked).toEqual([PENNY_BADGE]);
+    const row = await cardOf(lastToken());
+    expect(row.type).toBe('done');
+    expect(row.state).toBe('done');
+    expect(copyOf(row)).toContain("Penny's badge");
+    expect(row.lines).toContainEqual({ label: 'Badge', value: PENNY_BADGE });
+    expect(row.lines).toContainEqual({ label: 'Status', value: 'verified on chain' });
+    expect(row.lines).toContainEqual({ label: 'Owner', value: OWNER });
+    expect(row.lines).toContainEqual({ label: 'Card pin', value: '3484d6ce155f…' });
+    expect(row.lines).toContainEqual({ label: 'Network', value: 'concordium testnet' });
+    expect(row.buttons).toContainEqual({
+      id: 'passport',
+      label: 'Open passport',
+      action: 'open',
+      value: 'https://penny.test/agents/penny',
+    });
+    expect(reply).toContain('checks out on chain');
+    expect(reply).toContain(PENNY_BADGE);
+    expect(PLAIN.test(reply)).toBe(false);
+  });
+
+  test('a registry that is down says so and never prints "verified"', async () => {
+    const reply = await surface({ client: fakeClient({ throws: true }).client }).answer(
+      u.userId,
+      u.space,
+      { kind: 'badge', subject: 'guard' },
+    );
+
+    const row = await cardOf(lastToken());
+    expect(row.lines).toContainEqual({ label: 'Status', value: "registry didn't answer" });
+    expect(row.type).toBe('plan');
+    expect(row.statusLine).toBe("not verified: registry didn't answer");
+    expect(reply).toContain("couldn't reach the registry");
+    expect(reply).not.toContain('checks out');
+    expect(copyOf(row)).not.toContain('checks out');
+  });
+
+  test('a badge the registry rejects is a plan card with the reason, not a pass', async () => {
+    const reply = await surface({ client: fakeClient({ verdict: 'revoked' }).client }).answer(
+      u.userId,
+      u.space,
+      { kind: 'badge', subject: 'mail' },
+    );
+    const row = await cardOf(lastToken());
+    expect(row.lines).toContainEqual({ label: 'Status', value: 'revoked' });
+    expect(row.type).toBe('plan');
+    expect(reply).toContain("doesn't check out");
+    expect(reply).not.toContain('checks out on chain');
+  });
+
+  test('a typed badge id is checked as typed', async () => {
+    const { client, checked } = fakeClient();
+    await surface({ client }).answer(u.userId, u.space, {
+      kind: 'badge',
+      subject: PENNY_BADGE,
+    });
+    expect(checked).toEqual([PENNY_BADGE]);
+    const row = await cardOf(lastToken());
+    expect(copyOf(row)).toContain('Badge check');
+    expect(row.lines).toContainEqual({ label: 'Badge', value: PENNY_BADGE });
+  });
+
+  test('an account answers with how many of its badges hold up', async () => {
+    const { client } = fakeClient();
+    const reply = await surface({ client }).answer(u.userId, u.space, {
+      kind: 'badge',
+      subject: OWNER,
+    });
+    const row = await cardOf(lastToken());
+    expect(row.lines).toContainEqual({ label: 'Badges', value: '2 of 2 valid' });
+    expect(reply).toBe('2 of 2 badges under that account are valid on chain.');
+  });
+
+  test('badge checking switched off is named, not faked', async () => {
+    const reply = await surface({ client: undefined, serviceUrl: null }).answer(u.userId, u.space, {
+      kind: 'badge',
+      subject: 'penny',
+    });
+    expect(reply).toContain('not set up');
+    const row = await cardOf(lastToken());
+    expect(row.lines).toContainEqual({ label: 'Status', value: 'not checked here' });
+    expect(copyOf(row)).not.toContain('checks out');
+  });
+
+  test('every badge string a person reads is plain', async () => {
+    const seen: string[] = [];
+    const reply = await surface({ client: fakeClient().client }).answer(u.userId, u.space, {
+      kind: 'badge',
+      subject: 'penny',
+    });
+    seen.push(reply, copyOf(await cardOf(lastToken())));
+    expect(seen.filter((s) => PLAIN.test(s))).toEqual([]);
+  });
+});
+
+describe('the quote card: the press is what pays', () => {
+  test('reading a price spends nothing', async () => {
+    paid = [];
+    const reply = await surface().answer(u.userId, u.space, { kind: 'quote' });
+
+    expect(paid).toEqual([]);
+    const row = await cardOf(lastToken());
+    expect(row.state).toBe('ready');
+    expect(row.payload).toEqual({
+      x402Url: SERVICE,
+      x402Quote: {
+        amountAtomic: '250000',
+        asset: 'CCD',
+        payTo: OWNER,
+        network: 'concordium-testnet',
+      },
+    });
+    expect(row.buttons).toContainEqual({
+      id: 'pay_agent',
+      label: 'Approve and pay 0.25 CCD',
+      action: 'pay',
+    });
+    expect(reply).toContain('0.25 CCD');
+    expect(reply).toContain('approve');
+  });
+
+  test('one press pays once and the card carries the receipt the payer gave', async () => {
+    paid = [];
+    payResult = {
+      ok: true,
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+
+    const res = await press(token, 'pay_agent');
+    expect(res.status).toBe(200);
+    expect(paid).toEqual([{ userId: u.userId, url: SERVICE, amountAtomic: '250000' }]);
+
+    const row = await cardOf(token);
+    expect(row.state).toBe('done');
+    expect(row.type).toBe('done');
+    expect(copyOf(row)).toContain('Paid the other agent');
+    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
+    expect(row.receiptUrl).toBe(`https://ccdexplorer.io/testnet/transaction/${TX}`);
+    expect(row.buttons).toContainEqual({
+      id: 'receipt',
+      label: 'Open receipt',
+      action: 'open',
+      value: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    });
+
+    // A second tap on the same card moves nothing: the pay button is gone.
+    const again = await press(token, 'pay_agent');
+    expect([404, 409]).toContain(again.status);
+    expect(paid).toHaveLength(1);
+  });
+
+  test('a payment the facilitator refuses leaves the card failed with its reason', async () => {
+    paid = [];
+    payResult = { ok: false, reason: 'insufficient funds in payer account' };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+
+    const res = await press(token, 'pay_agent');
+    expect(res.status).toBe(200);
+
+    const row = await cardOf(token);
+    expect(row.state).toBe('failed');
+    expect(copyOf(row)).toContain("Couldn't pay that agent");
+    expect(row.lines).toContainEqual({
+      label: 'Why',
+      value: 'insufficient funds in payer account',
+    });
+    expect(row.lines).toContainEqual({ label: 'Paid', value: 'nothing' });
+    expect(row.receiptUrl).toBeNull();
+    expect(row.buttons).toEqual([]);
+    expect(row.statusLine).toBe('insufficient funds in payer account');
+  });
+
+  test('a quote with no receipt on it cannot be pressed into a payment', async () => {
+    paid = [];
+    // No amount in the payload means there is nothing to authorise.
+    await t.engine.services.cards.send({
+      userId: u.userId,
+      space: u.space,
+      agent: 'penny',
+      kind: 'info',
+      type: 'plan',
+      title: 'What guard/review charges',
+      lines: [{ label: 'Price', value: '0.25 CCD' }],
+      buttons: [{ id: 'pay_agent', label: 'Approve and pay', action: 'pay' }],
+      state: 'ready',
+      payload: { x402Url: SERVICE },
+    });
+    const res = await press(lastToken(), 'pay_agent');
+    expect(res.status).toBe(409);
+    expect(paid).toEqual([]);
+  });
+
+  test('a service that cannot be reached answers without a card to press', async () => {
+    const reply = await surface({
+      quote: async () => ({ ok: false, status: 0, error: 'connection refused' }) as never,
+    }).answer(u.userId, u.space, { kind: 'quote' });
+    expect(reply).toContain('connection refused');
+  });
+
+  test('a free service says so and offers no pay button', async () => {
+    await surface({
+      quote: { ok: true, status: 200, needsPayment: false },
+    }).answer(u.userId, u.space, { kind: 'quote' });
+    const row = await cardOf(lastToken());
+    expect(row.buttons).toEqual([
+      { id: 'offer', label: 'See the offer', action: 'open', value: SERVICE },
+    ]);
+    expect(row.lines).toContainEqual({ label: 'Price', value: 'nothing' });
+  });
+
+  test('quote card copy is plain', async () => {
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    expect(PLAIN.test(copyOf(await cardOf(lastToken())))).toBe(false);
+  });
+});
+
+describe('the thread answers before the model is asked', () => {
+  test('a badge question is answered by the surface, and the model is never called', async () => {
+    const before = chatCalls();
+    await handleInbound(inboundDeps(surface()), inbound('who is behind penny?'));
+    const text = t.messaging.texts.at(-1)?.text ?? '';
+    expect(text).toContain('checks out on chain');
+    expect(text).toContain(PENNY_BADGE);
+    expect(chatCalls()).toBe(before);
+  });
+
+  test('a price question sends a card to press, and spends nothing on its own', async () => {
+    paid = [];
+    const before = chatCalls();
+    await handleInbound(inboundDeps(surface()), inbound('what does guard charge?'));
+    expect(paid).toEqual([]);
+    expect(chatCalls()).toBe(before);
+    const row = await cardOf(lastToken());
+    expect(row.buttons.some((b) => b.id === 'pay_agent')).toBe(true);
+    expect(t.messaging.texts.at(-1)?.text ?? '').toContain('0.25 CCD');
+  });
+
+  test('a message that is not a trust question still reaches the model', async () => {
+    const before = chatCalls();
+    await handleInbound(
+      inboundDeps(surface()),
+      inbound('send $25 to amara.testnet for the tap fix'),
+    );
+    expect(chatCalls()).toBeGreaterThan(before);
+  });
+
+  test('a surface that throws leaves one line, not a card with a guess on it', async () => {
+    const cardsBefore = t.messaging.cards.length;
+    const broken = surface({ client: fakeClient().client });
+    const original = broken.answer.bind(broken);
+    broken.answer = async () => {
+      throw new Error('boom');
+    };
+    await handleInbound(inboundDeps(broken), inbound('is guard legit?'));
+    broken.answer = original;
+    expect(t.messaging.texts.at(-1)?.text ?? '').toContain("couldn't look that up");
+    expect(t.messaging.cards.length).toBe(cardsBefore);
+  });
+});

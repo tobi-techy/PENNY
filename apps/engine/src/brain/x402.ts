@@ -77,6 +77,13 @@ export function atomicToCcd(atomic: string): string {
   return frac ? `${whole}.${frac}` : `${whole}`;
 }
 
+/** CCD as a decimal string to atomic units (1 CCD = 10^6), or null if it isn't one. */
+export function ccdToAtomic(ccd: string): string | null {
+  const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(ccd.trim());
+  if (!m) return null;
+  return (BigInt(m[1] ?? '0') * 1_000_000n + BigInt((m[2] ?? '').padEnd(6, '0'))).toString();
+}
+
 function amountOf(r: z.infer<typeof Requirement>): { atomic: string; asset: string } | null {
   const raw =
     typeof r.price === 'string'
