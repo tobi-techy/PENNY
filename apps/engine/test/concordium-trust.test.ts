@@ -140,9 +140,10 @@ let paid: { userId: string; url: string; amountAtomic: string; payTo?: string }[
 /**
  * What the seller says now, asked again by the press itself. The card is drawn
  * from a `surface()` quote; this is the engine-level read the press makes just
- * before the payer starts, so a test can move the payee between the two.
+ * before the payer starts, so a test can move the payee between the two, or hold
+ * the press at that read with a promise it never resolves until the test does.
  */
-let liveQuote: ServiceQuote = QUOTE;
+let liveQuote: ServiceQuote | Promise<ServiceQuote> = QUOTE;
 
 const payAgent: PayAgent = async (input) => {
   paid.push(input);
@@ -189,7 +190,7 @@ beforeAll(async () => {
       x402Pay: payAgent,
       concordium: engineClient,
       x402PayCeilingAtomic: '1000000',
-      x402: { serviceUrl: SERVICE, quote: async () => liveQuote },
+      x402: { serviceUrl: SERVICE, quote: async () => await liveQuote },
     },
   });
   u = await enrolledUser(t);
@@ -293,6 +294,25 @@ describe('reading the question before the model sees it', () => {
     // still about guard's price, and the card it draws must be guard's.
     expect(trustAsk('penny, what does guard charge?')).toEqual({ kind: 'quote', subject: 'guard' });
     expect(trustAsk('penny, is guard legit?')).toEqual({ kind: 'badge', subject: 'guard' });
+  });
+
+  test('a crew member named as the addressee is not the subject of the question', () => {
+    // "guard, what does penny charge?" is a question about Penny's price asked of
+    // Guard; answering it with Guard's price would name the wrong account on the
+    // card. The name that opens the message is who it is spoken to, and the other
+    // name in it is the subject.
+    expect(trustAsk('guard, what does penny charge?')).toEqual({
+      kind: 'quote',
+      subject: 'penny',
+    });
+    expect(trustAsk('guard: is penny legit?')).toEqual({ kind: 'badge', subject: 'penny' });
+    // Addressed to one of them and naming nobody else, the question is about the
+    // one it is addressed to.
+    expect(trustAsk('guard, how much do you charge?')).toEqual({ kind: 'quote', subject: 'guard' });
+    expect(trustAsk('penny, how much do you charge?')).toEqual({
+      kind: 'quote',
+      subject: 'penny',
+    });
   });
 
   test('a price for another agent is a quote, the market is not', () => {
@@ -585,6 +605,47 @@ describe('the quote card: the press is what pays', () => {
     const row = await cardOf(token);
     expect(row.state).toBe('done');
     expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
+  });
+
+  test('a second press cannot write to the card while the first is still reading', async () => {
+    paid = [];
+    payResult = {
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    // The press asks the seller again before it pays. Held there, the first press
+    // is past its claim and inside its checks: the window where a second tap used
+    // to reach the same writes and could put "Paid: nothing" on a live payment.
+    let release: (q: ServiceQuote) => void = () => {};
+    liveQuote = new Promise<ServiceQuote>((resolve) => {
+      release = resolve;
+    });
+    const first = press(token, 'pay_agent');
+    try {
+      await new Promise((r) => setTimeout(r, 50));
+      expect(paid).toHaveLength(0);
+
+      const second = await press(token, 'pay_agent');
+      expect(second.status).toBe(409);
+      const mid = await cardOf(token);
+      expect(mid.state).toBe('approving');
+      expect(mid.lines).not.toContainEqual({ label: 'Paid', value: 'nothing' });
+      expect(paid).toHaveLength(0);
+    } finally {
+      liveQuote = QUOTE;
+      release(QUOTE);
+    }
+
+    expect((await first).status).toBe(200);
+    const row = await cardOf(token);
+    expect(row.state).toBe('done');
+    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
+    expect(paid).toHaveLength(1);
   });
 
   test('a seller that moves its payee after the card is drawn is not paid', async () => {

@@ -239,6 +239,13 @@ When the press succeeds the card is `Paid the other agent` with `Settlement:` an
 that is the evidence the video hangs on. Do not edit it, do not re-render it, and do
 not type it by hand into a slide — copy it.
 
+The engine calls a payment settled only when the payer's report names the account the
+card named and an amount at or under the card's price. That means the payer has to
+print its `payee=` and `amount=` lines after it settles; a payer that prints only a
+hash gets the `Couldn't confirm that payment` card below even though the money moved.
+`services/x402/pay.mjs` prints both as of PENN-2; check that build is the one on the
+Mac before the live take.
+
 If the card says `Couldn't confirm that payment` with `Paid: unknown, check before
 paying again`, treat the payment as possibly made. Search the payer account on
 ccdexplorer before doing anything else. Pressing again risks paying twice, which is
@@ -310,6 +317,20 @@ nothing was spent. The two causes are the registry not answering at press time a
 seller not confirming its payee. Both are expected to clear. Wait a few seconds and
 press the same button again — this is the one failure where pressing again is the
 correct move, and the card is deliberately not burned for it.
+
+### The press comes back `Couldn't confirm that payment`, and `Why` names an account
+
+The card could not be checked against what the payer reported, so it says `Paid:
+unknown, check before paying again`. Two shapes, both in `Why`:
+
+| `Why` | Cause | Recovery |
+| --- | --- | --- |
+| `the payer settled without saying which account it paid, so check the chain before paying again` | The payer build does not print its `payee=` line, so the receipt could not be tied to this card's account. | Assume the money moved. Open the payer account on ccdexplorer and find the transfer; if it is there, the payment is real and the card is merely unconfirmed. Update `services/x402/pay.mjs` before the recording so the card reads settled. |
+| `the payer settled to a different account than the card named, so check the chain` | The child paid an account the card did not name. | Stop the take. This is the check working; investigate before recording. |
+| `the payer reports paying X CCD, more than the Y CCD the card named, so check the chain` | The settled amount is above the approved price. | Stop the take and investigate the seller's quote path. |
+
+Never press again on one of these cards: the engine has no receipt it can trust, which
+is exactly the case where a second press could pay twice.
 
 ### The press comes back `Couldn't pay that agent` with `Paid: nothing`
 

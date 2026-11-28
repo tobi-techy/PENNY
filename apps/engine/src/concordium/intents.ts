@@ -45,11 +45,22 @@ const VERIFY = /\b(verify|validate|confirm)\b/;
 const WHO = /\b(who'?s|who is|who runs|who owns|which agent)\b/;
 const PRICE = /\b(quote|quotes|price|cost|costs|charge|charges|fee|x402)\b/;
 
+/** The crew name a message opens with and then talks to: "guard, ..." */
+function addressedTo(text: string): CrewSlug | null {
+  const m = text.match(/^([a-z]+)\s*[,:]/);
+  const slug = m?.[1];
+  return CREW_SLUGS.find((s) => s === slug) ?? null;
+}
+
 function crewName(text: string): CrewSlug | null {
   const named = CREW_SLUGS.filter((slug) => new RegExp(`\\b${slug}\\b`).test(text));
-  // "penny, what does guard charge?" is how a group thread addresses her: when a
-  // second crew name is in the message, that name is the subject, not hers.
-  return named.find((slug) => slug !== 'penny') ?? named[0] ?? null;
+  // "penny, what does guard charge?" is how a group thread addresses her: the
+  // name in that opening position is who is being spoken to, not what the
+  // question is about. Drop it and answer about whoever is left, so "guard,
+  // what does penny charge?" asks about Penny's price instead of naming Guard's
+  // account on the card.
+  const about = named.filter((slug) => slug !== addressedTo(text));
+  return about.find((slug) => slug !== 'penny') ?? about[0] ?? addressedTo(text);
 }
 
 /**

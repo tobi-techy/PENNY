@@ -157,6 +157,13 @@ export const PAYER_ENV: readonly PayerSetting[] = [
   },
 ];
 
+/**
+ * Names the engine sets on one press rather than reading from its own env: the
+ * payee this press is allowed to settle to. Not an operator setting, so it is
+ * absent from `PAYER_ENV`; it is declared here so the boundary stays closed.
+ */
+export const PRESS_ENV = ['PENNY_X402_EXPECT_PAYEE'] as const;
+
 /** The engine's own variables the child inherits, unchanged and unprefixed by us. */
 export const INHERITED_ENV = ['PATH', 'HOME', 'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS'] as const;
 
@@ -175,6 +182,7 @@ function childName(setting: string): string {
 export function childEnvFor(
   d: Pick<PayerDeps, 'seedPath' | 'network' | 'credential' | 'payerAccount' | 'env'>,
   cap: string,
+  expectPayee?: string,
 ): Record<string, string> {
   const childEnv: Record<string, string> = {
     [childName('X402_PAYER_SEED_PATH')]: d.seedPath ?? '',
@@ -183,6 +191,10 @@ export function childEnvFor(
     [childName('X402_PAYER_CREDENTIAL')]: d.credential,
   };
   if (d.payerAccount) childEnv[childName('X402_PAYER_ACCOUNT')] = d.payerAccount;
+  // The child refuses to sign when the 402's payTo differs from this one, so a
+  // seller that moves its payee between the card and the press is stopped before
+  // anything is signed rather than reported after it settled.
+  if (expectPayee) childEnv[PRESS_ENV[0]] = expectPayee;
   for (const key of INHERITED_ENV) {
     const v = d.env[key];
     if (v !== undefined) childEnv[key] = v;
@@ -238,6 +250,8 @@ export type Reported = {
   explorerUrl: string | null;
   price: string | null;
   payee: string | null;
+  /** The atomic amount the payer says it sent, when it stamped one. */
+  amountAtomic: string | null;
   reason: string | null;
 };
 
@@ -245,6 +259,9 @@ export type Reported = {
 const STAMP = /^\[\d{2}:\d{2}:\d{2}\]\s*(.+)$/;
 
 const NONE_URL = '(none)';
+
+/** The child's exit code for a payee that moved between the quote and the press. */
+const PAYEE_CHANGED_EXIT = 3;
 
 /**
  * Read the human lines the payer prints today:
@@ -299,14 +316,28 @@ export function settlementOfText(stdout: string): Reported | null {
     unbadgedReason = unbadged[1].trim();
   }
 
-  // Only the two lines the payer prints beside the decision, and only directly
-  // after it.
+  // Only the lines the payer prints beside the decision, and only directly after
+  // it. `payee=` and `amount=` are what make a settlement checkable: they say
+  // which account was paid and for how much, so the engine can hold the receipt
+  // to the card the person pressed instead of taking "settled: yes" on trust.
   let explorerUrl: string | null = null;
+  let payee: string | null = null;
+  let amountAtomic: string | null = null;
   let reason: string | null = unbadgedReason;
   for (const line of stamped.slice(at + 1)) {
     const e = /^explorer:\s*(\S+)/i.exec(line);
     if (e?.[1]) {
       if (e[1] !== NONE_URL && !explorerUrl) explorerUrl = e[1];
+      continue;
+    }
+    const p = /^payee:\s*(\S+)/i.exec(line);
+    if (p?.[1]) {
+      if (p[1] !== NONE_URL && !payee) payee = p[1];
+      continue;
+    }
+    const a = /^amount:\s*(\d+)/i.exec(line);
+    if (a?.[1]) {
+      if (!amountAtomic) amountAtomic = a[1];
       continue;
     }
     const r = /^reason:\s*(.+)$/i.exec(line);
@@ -317,13 +348,22 @@ export function settlementOfText(stdout: string): Reported | null {
     break;
   }
 
-  return { settled, txHash, explorerUrl, price: null, payee: null, reason };
+  return {
+    settled,
+    txHash,
+    explorerUrl,
+    price: amountAtomic ? atomicToCcd(amountAtomic) : null,
+    payee,
+    amountAtomic,
+    reason,
+  };
 }
 
 /** Read the payer's report, tolerating the field names it might use. */
 export function settlementOf(json: Record<string, unknown>): Reported {
   const amount = pickString(json, ['amountAtomic', 'price', 'amount', 'amount_atomic']);
-  const price = amount && /^\d+$/.test(amount) ? atomicToCcd(amount) : amount;
+  const atomic = amount && /^\d+$/.test(amount) ? amount : null;
+  const price = atomic ? atomicToCcd(atomic) : amount;
   const txHash = pickString(json, ['transaction', 'transactionHash', 'txHash', 'tx', 'hash']);
   const yes = json.settled === true || json.success === true;
   const no = json.settled === false || json.success === false || json.errorReason !== undefined;
@@ -333,6 +373,7 @@ export function settlementOf(json: Record<string, unknown>): Reported {
     explorerUrl: pickString(json, ['explorerUrl', 'explorer', 'explorer_url', 'receiptUrl']),
     price,
     payee: pickString(json, ['payee', 'payTo', 'pay_to']),
+    amountAtomic: atomic,
     reason: pickString(json, ['errorReason', 'reason', 'error', 'detail', 'message']),
   };
 }
@@ -404,7 +445,7 @@ export class X402Payer {
     // between quote and pay cannot cost more than the approve press agreed to.
     const cap = input.amountAtomic;
 
-    const childEnv = childEnvFor(this.d, cap);
+    const childEnv = childEnvFor(this.d, cap, input.payTo);
 
     const spawnFn = this.d.spawn ?? (spawn as unknown as SpawnFn);
     const timeoutMs = this.d.timeoutMs ?? TIMEOUT_MS;
@@ -477,6 +518,18 @@ export class X402Payer {
     const report = text ?? fromJson;
     const detail = report?.reason ?? fromJson?.reason ?? tailText;
 
+    // The child's pre-signing payee refusal: it exits 3 having signed nothing,
+    // which is a refusal with a reason and not an unreadable outcome.
+    if (run.code === PAYEE_CHANGED_EXIT && !report?.txHash) {
+      this.d.log.info({ code: run.code }, 'x402 payer refused a moved payee');
+      return {
+        status: 'refused',
+        reason:
+          report?.reason ??
+          'the seller changed the account it asks to be paid at, so nothing was sent',
+      };
+    }
+
     if (!report) {
       this.d.log.info({ code: run.code, settled: 'none' }, 'x402 payer reported nothing');
       return {
@@ -514,15 +567,42 @@ export class X402Payer {
       return { status: 'unknown', reason: why ? `${said}: ${why}` : said };
     }
 
-    // A settled payment to a payee other than the one the card named is not the
-    // payment the person approved, whatever the receipt says. The human lines
-    // name no payee, so the payer's JSON report supplies it when it has one.
+    // A settlement is only this payment when the receipt says the account and
+    // the amount the card named. The payer prints both beside its decision, so a
+    // report that omits them cannot be checked and is never called settled: that
+    // "something moved, check the chain" is the honest answer, not a receipt.
     const payee = report.payee ?? fromJson?.payee ?? null;
-    if (input.payTo && payee && payee !== input.payTo) {
-      this.d.log.warn({ payeeDiffers: true }, 'x402 settled to a different payee');
+    const amountAtomic = report.amountAtomic ?? fromJson?.amountAtomic ?? null;
+    if (input.payTo) {
+      if (!payee) {
+        this.d.log.warn({ payeeReported: false }, 'x402 settled without naming a payee');
+        return {
+          status: 'unknown',
+          reason:
+            'the payer settled without saying which account it paid, so check the chain before paying again',
+        };
+      }
+      if (payee !== input.payTo) {
+        this.d.log.warn({ payeeDiffers: true }, 'x402 settled to a different payee');
+        return {
+          status: 'unknown',
+          reason:
+            'the payer settled to a different account than the card named, so check the chain',
+        };
+      }
+    }
+    if (amountAtomic && !/^\d+$/.test(amountAtomic)) {
+      this.d.log.warn({ amountReadable: false }, 'x402 settled without a readable amount');
       return {
         status: 'unknown',
-        reason: 'the payer settled to a different account than the card named, so check the chain',
+        reason: 'the payer reported an amount this build cannot read, so check the chain',
+      };
+    }
+    if (amountAtomic && BigInt(amountAtomic) > approved) {
+      this.d.log.warn({ overCap: true }, 'x402 settled for more than the card named');
+      return {
+        status: 'unknown',
+        reason: `the payer reports paying ${atomicToCcd(amountAtomic)} CCD, more than the ${atomicToCcd(cap)} CCD the card named, so check the chain`,
       };
     }
 
@@ -530,7 +610,7 @@ export class X402Payer {
     return {
       status: 'settled',
       price: report.price ?? atomicToCcd(input.amountAtomic),
-      payee: report.payee,
+      payee,
       txHash: report.txHash,
       explorerUrl: report.explorerUrl,
     };

@@ -9,6 +9,7 @@ import {
   INHERITED_ENV,
   PAYER_ENV,
   type PayerDeps,
+  PRESS_ENV,
   parsePayerJson,
   type SpawnFn,
   settlementOf,
@@ -95,7 +96,22 @@ const SETTLED = {
   price: '0.25',
   payee: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
 };
-/** What `services/x402/src/pay.mjs` prints on a settled payment today. */
+/**
+ * What `services/x402/src/pay.mjs` prints on a settled payment once it stamps the
+ * account and amount it signed for. These two lines are what makes a settlement
+ * checkable, so every settled case below uses them.
+ */
+const SETTLED_STAMPED = [
+  '[12:00:01] paying as 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe',
+  '[12:00:01] per-payment cap 250000 atomic CCD',
+  `[12:00:02] settled: yes tx ${TX}`,
+  '[12:00:02] payee: 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
+  '[12:00:02] amount: 250000',
+  `[12:00:02] explorer: https://ccdexplorer.io/testnet/transaction/${TX}`,
+  '{"verdict":"pass"}',
+].join('\n');
+
+/** What `services/x402/src/pay.mjs` printed before those stamps existed. */
 const SETTLED_LINES = [
   '[12:00:01] paying as 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
   '[12:00:01] per-payment cap 250000 atomic CCD',
@@ -173,28 +189,104 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     }
   });
 
-  test('a settlement to another payee than the card named is never called settled', async () => {
-    const f = fakeSpawn({ stdout: SETTLED_LINES, code: 0 });
+  test('a settlement is only called settled when the receipt names the account the card named', async () => {
+    const cardPayee = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
+
+    // The account the card named, stamped by the payer: this is the receipt.
+    const ok = fakeSpawn({ stdout: SETTLED_STAMPED, code: 0 });
+    const settled = await new X402Payer(deps({ spawn: ok.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: cardPayee,
+    });
+    expect(settled.status).toBe('settled');
+    if (settled.status !== 'settled') throw new Error('unreachable');
+    expect(settled.payee).toBe(cardPayee);
+    expect(settled.price).toBe('0.25');
+    // The child is told which payee this press may settle to, so it can refuse
+    // before signing rather than let the engine discover it after the fact.
+    expect(ok.calls[0]?.env.PENNY_X402_EXPECT_PAYEE).toBe(cardPayee);
+
+    // A payer that settles to another account is not this payment.
+    const moved = fakeSpawn({
+      stdout: SETTLED_STAMPED.replace(
+        'payee: ' + cardPayee,
+        'payee: 4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM',
+      ),
+      code: 0,
+    });
+    const other = await new X402Payer(deps({ spawn: moved.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: cardPayee,
+    });
+    expect(other.status).toBe('unknown');
+    if (other.status !== 'unknown') throw new Error('unreachable');
+    expect(other.reason).toContain('different account');
+
+    // A payer that reports no payee at all cannot be checked, so it is not a
+    // receipt either: an unverifiable settlement is `unknown`, never `settled`.
+    const silent = fakeSpawn({ stdout: SETTLED_LINES, code: 0 });
+    const unchecked = await new X402Payer(deps({ spawn: silent.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: cardPayee,
+    });
+    expect(unchecked.status).toBe('unknown');
+    if (unchecked.status !== 'unknown') throw new Error('unreachable');
+    expect(unchecked.reason).toContain('without saying which account');
+
+    // A payee in the JSON report counts too, for a child that grows one.
+    const json = fakeSpawn({
+      stdout: `[12:00:02] settled: yes tx ${TX}\n${JSON.stringify({ ...SETTLED, payee: '3someoneelse' })}\n`,
+      code: 0,
+    });
+    const m = await new X402Payer(deps({ spawn: json.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: cardPayee,
+    });
+    expect(m.status).toBe('unknown');
+    if (m.status !== 'unknown') throw new Error('unreachable');
+    expect(m.reason).toContain('different account');
+  });
+
+  test('a settlement for more than the card named is unknown, not a receipt', async () => {
+    const f = fakeSpawn({
+      stdout: SETTLED_STAMPED.replace('amount: 250000', 'amount: 400000'),
+      code: 0,
+    });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: URL,
       amountAtomic: '250000',
       payTo: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
     });
-    // The payer's own lines name no payee, so there is nothing to contradict.
-    expect(r.status).toBe('settled');
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('more than the');
+  });
 
-    const j = fakeSpawn({
-      stdout: `[12:00:02] settled: yes tx ${TX}\n${JSON.stringify({ ...SETTLED, payee: '3someoneelse' })}\n`,
-      code: 0,
+  test('a child that refuses a moved payee before signing is a refusal, not an unknown', async () => {
+    const f = fakeSpawn({
+      stdout: '[12:00:02] settled: no\n[12:00:02] reason: payee_changed\n',
+      code: 3,
     });
-    const m = await new X402Payer(deps({ spawn: j.spawnFn })).pay({
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: URL,
       amountAtomic: '250000',
       payTo: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
     });
-    expect(m.status).toBe('unknown');
-    if (m.status !== 'unknown') throw new Error('unreachable');
-    expect(m.reason).toContain('different account');
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toBe('payee_changed');
+
+    // The same exit code with a transaction in it is not a refusal: money moved.
+    const bad = fakeSpawn({ stdout: `[12:00:02] settled: no tx ${TX}\n`, code: 3 });
+    const u = await new X402Payer(deps({ spawn: bad.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+    expect(u.status).toBe('unknown');
   });
 
   test('a refusal that carries a transaction is unknown, not refused', async () => {
@@ -409,6 +501,7 @@ describe('reading the payer report', () => {
       explorerUrl: 'https://explorer/tx/ff',
       price: '1.5',
       payee: 'acc',
+      amountAtomic: '1500000',
       reason: null,
     });
   });
@@ -441,6 +534,7 @@ describe('reading the payer report', () => {
       explorerUrl: `https://x/${TX}`,
       price: null,
       payee: null,
+      amountAtomic: null,
       reason: null,
     });
     expect(settlementOfText('[12:00:02] no settlement header')?.settled).toBe('unknown');
@@ -506,14 +600,20 @@ describe('the env contract for the payer child', () => {
     const env = childEnvFor(
       { ...d, payerAccount: '4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM' },
       '250000',
+      '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
     );
     const declared = new Set([
       ...PAYER_ENV.flatMap((e) => (e.child ? [e.child] : [])),
+      ...PRESS_ENV,
       ...INHERITED_ENV,
     ]);
     for (const key of Object.keys(env)) expect(declared.has(key)).toBe(true);
     expect(env.PENNY_X402_MAX_PER_PAYMENT).toBe('250000');
     expect(env.PENNY_X402_PAYER).toBe('4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM');
+    expect(env.PENNY_X402_EXPECT_PAYEE).toBe('3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT');
+    // A press with no payee on the card hands the child none: an empty string
+    // would read as an account to compare against.
+    expect(childEnvFor({ ...d }, '250000').PENNY_X402_EXPECT_PAYEE).toBeUndefined();
   });
 
   test('a press hands the child only declared names, too', async () => {
@@ -521,6 +621,7 @@ describe('the env contract for the payer child', () => {
     await new X402Payer(deps({ spawn: f.spawnFn })).pay({ url: URL, amountAtomic: '250000' });
     const declared = new Set([
       ...PAYER_ENV.flatMap((e) => (e.child ? [e.child] : [])),
+      ...PRESS_ENV,
       ...INHERITED_ENV,
     ]);
     for (const key of Object.keys(f.calls[0]?.env ?? {})) expect(declared.has(key)).toBe(true);

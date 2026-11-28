@@ -276,48 +276,60 @@ export class CardActions {
     const parsed = PayAgentPlan.safeParse(plan);
     if (!parsed.success) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
     const paying = parsed.data;
-    // A card that is already paying refuses at the door. The checks below write
-    // to the card before the press claims it, so a second tap during the child's
-    // run could replace a live payment's lines with "Paid: nothing".
-    if (row.state !== 'ready') {
-      throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
-    }
     // Freeze takes power away from everything that moves money, the plain card
     // press included: it is checked here and again by the approval endpoints.
     if (await this.d.approvals.isFrozen(row.userId)) {
       throw new ApprovalError(423, 'frozen', FROZEN_TEXT);
     }
-    // The registry, read now: not the badge this card was drawn with. No client
-    // means no badge, and no badge means no payment.
-    const badge: PayeeBadge = this.d.payeeBadge
-      ? await this.d.payeeBadge(paying.payee)
-      : {
-          payee: paying.payee,
-          state: 'unknown',
-          why: 'nothing here can read a Concordium badge',
-          agent: null,
-          badge: null,
-          validCount: 0,
-          total: 0,
-          checkedAt: this.d.now(),
-        };
-    // The seller is asked again, in the same breath as the registry: the account
-    // it asks for now has to be the account this card was drawn to pay.
-    let sellerPayee: string | null | undefined;
-    if (this.d.payeeNow) {
-      try {
-        sellerPayee = await this.d.payeeNow(paying.url);
-      } catch {
-        sellerPayee = null;
-      }
+    // The claim is the door, and it comes before any read. Every branch below
+    // writes to the card, and a write that lands while a payment is in flight
+    // would tell the person nothing moved about money that did. One conditional
+    // update decides which press is the payment; the others never reach a write.
+    if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
+      throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
     }
-    const verdict = evaluatePayAgent({
-      plan: paying,
-      badge,
-      now: this.d.now(),
-      ...(this.d.payCeilingAtomic !== undefined ? { ceilingAtomic: this.d.payCeilingAtomic } : {}),
-      ...(sellerPayee !== undefined ? { sellerPayee } : {}),
-    });
+    let badge: PayeeBadge;
+    let verdict: ReturnType<typeof evaluatePayAgent>;
+    try {
+      // The registry, read now: not the badge this card was drawn with. No client
+      // means no badge, and no badge means no payment.
+      badge = this.d.payeeBadge
+        ? await this.d.payeeBadge(paying.payee)
+        : {
+            payee: paying.payee,
+            state: 'unknown',
+            why: 'nothing here can read a Concordium badge',
+            agent: null,
+            badge: null,
+            validCount: 0,
+            total: 0,
+            checkedAt: this.d.now(),
+          };
+      // The seller is asked again, in the same breath as the registry: the account
+      // it asks for now has to be the account this card was drawn to pay.
+      let sellerPayee: string | null | undefined;
+      if (this.d.payeeNow) {
+        try {
+          sellerPayee = await this.d.payeeNow(paying.url);
+        } catch {
+          sellerPayee = null;
+        }
+      }
+      verdict = evaluatePayAgent({
+        plan: paying,
+        badge,
+        now: this.d.now(),
+        ...(this.d.payCeilingAtomic !== undefined
+          ? { ceilingAtomic: this.d.payCeilingAtomic }
+          : {}),
+        ...(sellerPayee !== undefined ? { sellerPayee } : {}),
+      });
+    } catch (e) {
+      // A read that threw is a check that did not run, so the press is released
+      // and can be tried again rather than leaving the card stuck mid-claim.
+      await this.d.cards.claimState(row.id, 'approving', 'ready');
+      throw e;
+    }
     if (verdict.decision === 'block') {
       const why = verdict.reasons.join(' ');
       // A check that could not run is not a badge that failed. Burning the card
@@ -328,7 +340,8 @@ export class CardActions {
       if (verdict.retryable) {
         // The card keeps what it was asked to pay, and gains only the reason and
         // the same "Paid: nothing" every refusal carries. Repeated presses replace
-        // those two lines instead of stacking copies of them.
+        // those two lines instead of stacking copies of them. The claim is handed
+        // back after the write, so the button works again.
         const kept = row.lines.filter((l) => l.label !== 'Why' && l.label !== 'Paid');
         const asked = await this.d.sender.update(
           row.id,
@@ -341,6 +354,7 @@ export class CardActions {
           },
           { subcaption: "couldn't check, nothing moved. press again" },
         );
+        await this.d.cards.claimState(row.id, 'approving', 'ready');
         return { card: asked ?? toCardDto(row) };
       }
       // Nothing was claimed and nothing was spawned: the card keeps its record
@@ -369,10 +383,6 @@ export class CardActions {
         { subcaption: why.slice(0, 120) },
       );
       return { card: refused ?? toCardDto(row) };
-    }
-    // One press pays once: a second tap while this one is in flight moves nothing.
-    if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
-      throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
     }
     const r = await payAgent({
       userId: row.userId,
