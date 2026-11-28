@@ -11,21 +11,37 @@
 // which makes "the payee I verified" and "the payee I signed for" the same quote by
 // construction. A rotation between the two legs is caught on the second leg, before
 // signing, rather than discovered after a transfer.
+//
+// A 402 can also offer several requirements. The scheme picks one from `accepts`
+// after filtering to the scheme and network this buyer registered, so verifying
+// `accepts[0]` would check an entry the signature may never touch. The gate
+// therefore refuses unless every requirement the buyer could be asked to sign names
+// a badged payee: which one the scheme chooses is not ours to predict.
 
 import { decodePaymentRequiredHeader } from '@x402/core/http';
-import { NETWORK } from './shared.mjs';
+import { CAIP2, NETWORK } from './shared.mjs';
 
-/** The address a 402 asks to be paid at, or null when it names none. */
-export function payToOf(header) {
-  if (!header) return null;
+/**
+ * Every payTo this buyer could be asked to sign, or an empty list when the 402
+ * names none it could pay.
+ *
+ * Only entries on the buyer's network are candidates, because that is what the
+ * scheme filters to. An entry that names no network at all is still treated as a
+ * candidate: it cannot be ruled out, and refusing is cheaper than paying blind.
+ */
+export function payeesOf(header, { network = CAIP2[NETWORK] } = {}) {
+  if (!header) return [];
   let required;
   try {
     required = decodePaymentRequiredHeader(header);
   } catch {
-    return null;
+    return [];
   }
-  const requirement = required?.accepts?.[0] ?? required?.paymentRequirements;
-  return requirement?.payTo ?? null;
+  const offered = Array.isArray(required?.accepts)
+    ? required.accepts
+    : [required?.paymentRequirements].filter(Boolean);
+  const payable = offered.filter((a) => a?.network === undefined || a?.network === network);
+  return [...new Set(payable.map((a) => a?.payTo).filter(Boolean))];
 }
 
 /** A refusal the caller prints as a reason, carrying the read that produced it. */
@@ -38,29 +54,32 @@ export class PayeeRefused extends Error {
 }
 
 /**
- * Wrap a fetch so no 402 reaches the payment scheme until its payee is verified.
+ * Wrap a fetch so no 402 reaches the payment scheme until every payee it could sign
+ * for is verified.
  *
  * `readBadge` is injected so a test can drive the gate without a registry. The
  * returned fetch passes non-402 responses straight through: after a successful
  * payment the retry answers 200 and nothing is re-read.
  */
-export function gatedFetch(inner, readBadge, { network = NETWORK } = {}) {
+export function gatedFetch(inner, readBadge, { network = CAIP2[NETWORK] } = {}) {
   return async (input, init) => {
     const response = await inner(input, init);
     if (response.status !== 402) return response;
-    const payTo = payToOf(response.headers.get('PAYMENT-REQUIRED'));
-    if (!payTo) {
+    const payees = payeesOf(response.headers.get('PAYMENT-REQUIRED'), { network });
+    if (payees.length === 0) {
       throw new PayeeRefused(
-        'payee_missing: the 402 named no payTo, so there is no address to verify or pay',
+        `payee_missing: the 402 named no payTo on ${network}, so there is no address to verify or pay`,
         null,
       );
     }
-    const badge = await readBadge({ account: payTo });
-    if (badge.state !== 'valid') {
-      throw new PayeeRefused(
-        `payee_unbadged: ${payTo} is not a badged Concordium agent on ${network} (state: ${badge.state}, reason: ${badge.why})`,
-        badge,
-      );
+    for (const payTo of payees) {
+      const badge = await readBadge({ account: payTo });
+      if (badge.state !== 'valid') {
+        throw new PayeeRefused(
+          `payee_unbadged: ${payTo} is not a badged Concordium agent on ${network} (state: ${badge.state}, reason: ${badge.why})`,
+          badge,
+        );
+      }
     }
     return response;
   };

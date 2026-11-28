@@ -129,5 +129,39 @@
     "sponsorChargedOnChain": true,
     "refusalRefused": true,
     "refusalMovedNothing": true
+  },
+  "guardPress": {
+    "what": "The engine press route, end to end: a drawn approval card, the approve press, and a settlement the buyer checked the payee for before signing. Run on the engine wiring from the trust-surface branch, from the harness in apps/engine/test/x402-live-press.test.ts.",
+    "ranAt": "2026-11-28T20:20:50Z",
+    "transaction": "2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f",
+    "submissionStatus": {
+      "amount": "500000",
+      "cost": "0",
+      "outcome": "success",
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "status": "finalized",
+      "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "blockHash": "f7f9c25d6b9add6c4216b7a29b7225cc4431339dfebba752cb87f53398142f95",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5380604"
+    },
+    "card": {
+      "result": "Paid the other agent",
+      "paid": "0.5 CCD",
+      "settlement": "2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f",
+      "lines": [
+        "Price: 0.5 CCD",
+        "Pay to: 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+        "Agent badge: Penny · JyP9Wd81dn3JwiAs6agks",
+        "Network: ccd:4221332d34e1694168c2a0c0b3fd0f27",
+        "What you get: Guard reviews a plan, a contract, or a counterparty and returns a risk note.",
+        "Most I can send: 1 CCD per payment",
+        "Before it pays: I only pay agents whose badge is valid now — checked 20:20 UTC."
+      ]
+    },
+    "payerIdentity": "The payer is the existing account 4NmiXhD… at credential 1: getAccountPublicKey(0,0,1) from the gitignored seed reproduces the on-chain credential key of that account exactly, so no account was reprovisioned for this run.",
+    "sellerSelfGate": "[20:20:50] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
+    "why": "This run paid a badged agent and proves the happy path of the approve press, not a refusal. The refusal paths are covered by tests (services/x402/test/payee-gate.mjs) and by the 403 in `refusal`, which was the seller refusing an unbadged buyer before any payment was made."
   }
 }

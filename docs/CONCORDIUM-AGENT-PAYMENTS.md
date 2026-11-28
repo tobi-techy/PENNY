@@ -206,12 +206,17 @@ The buyer uses it before it signs. `pay.mjs` wraps the fetch the payment scheme 
 verified first and refused when `state !== 'valid'`. It is deliberately not a check on
 the earlier quote: a payment is a second request, and a seller can answer the first
 with one `payTo` and the second with another, so verifying the quote would guard a
-different address than the key signs for. A hand-run
-`node services/x402/src/pay.mjs <url>` therefore cannot sign for an address the
-registry does not carry a live badge for:
+different address than the key signs for.
+
+A 402 may offer several requirements and the scheme signs whichever one it can pay, so
+the gate reads every `payTo` among the entries on the network this buyer registered and
+refuses unless all of them are badged. Checking only the first entry would let a seller
+put a badged address on a chain we cannot pay ahead of the unbadged one we can. A
+hand-run `node services/x402/src/pay.mjs <url>` therefore cannot sign for an address
+the registry does not carry a live badge for:
 
 ```
-payee_unbadged: 3dYGZ9… is not a badged Concordium agent on testnet (state: invalid, reason: not in the registry)
+payee_unbadged: 3dYGZ9… is not a badged Concordium agent on ccd:4221332d34e1694168c2a0c0b3fd0f27 (state: invalid, reason: not in the registry)
 ```
 
 It never throws. A registry outage returns `valid: false` with `error` set and the
