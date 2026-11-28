@@ -87,6 +87,8 @@ HTTP 403
 
 Say: *"Penny signed a payment to buy a review. Guard's endpoint asked the registry who is behind the buyer, found no badge, and refused — before it processed anything. Nothing was charged."*
 
+That error message is Guard's own copy ("a verified human stands behind the buyer", `services/x402/src/server.mjs:157`). Do not repeat the phrase as our claim: on testnet the badge means an agent registered on chain by an identity-backed owner account, and our own rules forbid calling the testnet identity a verified human (`docs/CONCORDIUM.md:48`). If you read the message aloud, read it as the seller's wording.
+
 ## Beat 4 — a buyer with a badge pays, and it settles (1:50–2:35)
 
 **Gate on this beat:** if no payment has a settled transaction hash by recording time, cut Beat 4 entirely and say in Beat 5 what is still pending. Do not substitute a 402 for a payment and do not narrate a settlement that did not happen.
