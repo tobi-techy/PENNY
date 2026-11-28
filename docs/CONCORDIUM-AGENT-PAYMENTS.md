@@ -97,11 +97,11 @@ Each step is independently useful, so a partial build is still worth submitting.
 
 1. **Facilitator, self-hosted.** Done: `services/x402/src/facilitator.mjs`, with a dedicated sponsor account distinct from the payer. It settles a sponsored CCD transfer on testnet.
 2. **One paid endpoint, badge-gated.** Done: `services/x402/src/server.mjs`, `payTo` resolved from the registry, the 402 → pay → 200 loop proven with a chain-read receipt.
-3. **Penny as client.** A `risk: 'money'` tool in the engine, so it goes through Penny's existing approval path and appears in the conversation. ~a day.
+3. **Penny as client.** Done on the trust-surface branch (PR #28): `X402_QUOTE` lets the engine read a peer's price mid-conversation, the quote becomes an approval card, and pressing that card spawns the buyer child in `services/x402`. A spend never leaves the model — it leaves a press.
 4. **Surface it.** `x402Support: true` on the Agent Card (it is currently `false`), the paid endpoint advertised in the card, and the settlement linked from the passport page. ~hours.
 5. **Set a real `agentWallet`.** Not done. `payTo` is the registry's `agentWallet` as recorded, which today is Guard's owner account. Pointing it at a dedicated wallet needs a `setAgentWallet` signed by the account that owns the token, and no seed for Guard's owner account is available to this work.
 
-Steps 1–2 are the ones that turn the rubric from 2-of-3 into 3-of-3. Step 3 is what makes it a Penny feature rather than a demo.
+Steps 1–2 are the ones that turn the rubric from 2-of-3 into 3-of-3. Step 3 is what makes it a Penny feature rather than a demo, and it is the step with a settlement behind it: `2f264730…` came from a press, not from a script.
 
 ## What we will not claim
 
@@ -129,7 +129,7 @@ Built in `services/x402/`, outside the Bun workspace so it can carry `@concordiu
 | Self-hosted facilitator (`src/facilitator.mjs`) | Working: settles, and refuses to start unless the sponsor address is the account its seed actually controls |
 | Badge-gated seller (`src/server.mjs`) | Working: `payTo` resolved from the registry, 403 `verified_badge_required` for an unbadged payer |
 | Paying agent (`src/pay.mjs`) | Working: settles a sponsored transfer and prints one JSON object with a chain-read receipt |
-| Penny engine tool | Not built: quote only, see below |
+| Penny engine tool | Working: Guard's price is read in the conversation, and a press on the quote card pays — `2f264730…`, see below |
 | Guard's card `x402Support` | Still `false`. Flipping it needs a re-pin of Guard's card, and Guard's token is owned by an account this state directory cannot sign for |
 
 ### The three accounts
@@ -418,6 +418,11 @@ The wire format was not what the docs suggest, and mocking it would have hidden 
 
 The parser accepts `amount`, `price` (string or `{amount, asset}`), and the older `maxAmountRequired`, so it reads both this server and other x402 servers. The two tests that matter were written from captured real output, and both caught bugs: the first live run returned "I couldn't read that agent's price" until the shape was corrected.
 
-Paying from the conversation is not wired, on purpose. See the closing note in `brain/x402.ts`.
+The tool stops at the price on purpose: it is `risk: 'read'` and never signs. Paying starts from the
+quote card it draws — a press on that card is what moves money, and it spawns the same buyer child
+described above. The closing note in `brain/x402.ts` still attributes the block to `sponsor_as_sender`
+and three accounts; that was true on 16 Nov and is false since 28 Nov, when the three credentials
+settled the payments in this document. The design point in that note still stands: a spend goes
+through a card a person presses, never through a tool call the model can make.
 
 

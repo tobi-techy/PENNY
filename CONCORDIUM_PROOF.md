@@ -3,7 +3,7 @@
 Network: testnet (`ccd:4221332d34e1694168c2a0c0b3fd0f27`)
 Owner account: `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`
 Contracts: CIS-8004 `<12802,0>`, CIS-8 `<12801,0>`
-Checked: 2026-11-28T20:07:34.159Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
+Checked: 2026-11-28T20:43:59.999Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
 
 ## Badges
 
@@ -161,11 +161,14 @@ never drift from chain unnoticed.
 
 ## Hosting
 
-Cards and passport pages are served from the permanent static host
+Cards and passport pages are served from static hosting at
 `https://penny-passport.vercel.app` (source: `apps/engine/public-static`,
-regenerated with `bun run concordium:export`). The card URL is part of the
-hashed, on-chain-pinned bytes, so a host change requires rebuilding the cards
-with the new `CONCORDIUM_CARD_BASE_URL`, re-pin, and redeploy:
+regenerated with `bun run concordium:export`). That URL is the card's
+`agent_uri` as anchored on chain, and the registry re-fetches it, so the host
+has to keep serving these exact bytes for as long as the tokens are claimed. The
+pin records what was published; it does not make a deployment permanent. A host
+change therefore means rebuilding the cards with the new
+`CONCORDIUM_CARD_BASE_URL`, re-pinning, and redeploying:
 
 ```bash
 CONCORDIUM_CARD_BASE_URL=https://penny-passport.vercel.app \
