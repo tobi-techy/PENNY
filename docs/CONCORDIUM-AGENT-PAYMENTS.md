@@ -170,6 +170,61 @@ The same URL, same seller, same price, then refused the unbadged control account
 
 That pair is the claim worth making: the seller takes money from a verified agent and refuses an unverified one, and both outcomes are visible on chain.
 
+### Reading a badge from either side
+
+The badge check exists on both ends of the payment and is one function, in
+`services/x402/src/registry.mjs`, so the two ends cannot disagree about what a valid
+badge is.
+
+`readBadge` takes one selector and returns one flat result:
+
+```js
+import { readBadge, badgeState } from './services/x402/src/registry.mjs';
+
+const raw = await readBadge({ tokenId: 1170 }); // or { badge: 'JyP9…' } or { account: '3ewJ…' }
+const state = badgeState(raw, { subject, wallet, checkedAt: new Date().toISOString() });
+// {
+//   valid: true,            // registry says valid AND ownerAccount is the subject AND the served card hashes to the pinned URI sha
+//   checkedAt: '…',
+//   network: 'testnet',
+//   chainId: 'ccd:…',
+//   subject: { tokenId, badge, agentId, agentUri, agentWallet, ownerAccount, … },
+//   issues: [],             // every reason it is not valid, empty when it is
+//   registry: { … }         // the registry's own response, unmodified
+// }
+```
+
+It never throws. A registry outage returns `valid: false` with `error` set and the
+reason in `issues`, because a payment gate that throws on a network blip either fails
+open or takes the seller down; neither is acceptable.
+
+The seller exposes its own badge read, so a buyer can check the payee before signing:
+
+```bash
+curl -s localhost:4020/badge | jq
+```
+
+```json
+{
+  "valid": true,
+  "checkedAt": "2026-11-28T20:00:31.253Z",
+  "network": "testnet",
+  "chainId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "subject": { "tokenId": 1170, "badge": "JyP9WeDVZoYEmqQfdWWtd", "agentWallet": "3ewJ…", "ownerAccount": "3ewJ…" },
+  "issues": [],
+  "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT"
+}
+```
+
+`payTo` is computed by the same resolution the 402 quote uses, so the address a buyer
+is asked to pay is the address it just verified. When the payee's badge cannot be
+read the endpoint still answers 200 with `valid: false` and the reasons in `issues`:
+the point is to report, not to hide.
+
+The payer side is the seller's gate: the same `readBadge({ account })` runs on every
+request before a quote is issued, and a request whose sender holds no valid badge gets
+403 `verified_badge_required` — the outcome measured in *The refusal* above.
+
 ### The bug that blocked settlement, and its fix
 
 A Concordium identity can hold several accounts, and deploying another credential needs no identity provider — only the seed's signing key for *that credential*. The derivation takes `(identityProviderIndex, identityIndex, credentialCounter)`, as `node_modules/@concordium/web-sdk/lib/esm/wasm/HdWallet.d.ts` states. The code passed the credential number in the identity slot, so every extra credential was signed with the owner account's key and the node answered `The credential deployment contained invalid signatures`. The fix is one line: `getAccountSigningKey(0, 0, credNumber)`.

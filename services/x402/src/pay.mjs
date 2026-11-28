@@ -19,12 +19,13 @@
 // sponsor, payer and payee to be three different accounts, and a demo where the
 // payer is the payee proves nothing.
 
-import { AccountAddress, ConcordiumGRPCWebClient, TransactionHash } from '@concordium/web-sdk';
+import { AccountAddress } from '@concordium/web-sdk';
 import { getExplorerTxUrl } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
 import { atomicAmount, exceedsCap } from './quote.mjs';
+import { receiptOf } from './receipt.mjs';
 import { accountForCredential, CAIP2, loadSigner, NETWORK } from './shared.mjs';
 
 const JSON_MODE = process.argv.includes('--json') || process.env.PENNY_X402_JSON === '1';
@@ -37,47 +38,6 @@ function note(...parts) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ${parts.join(' ')}`;
   if (JSON_MODE) console.error(line);
   else console.log(line);
-}
-
-/**
- * What the settlement cost, and who it cost. Concordium records the sponsor's
- * charge beside the sender's, so the finalized summary is what turns "settled" into
- * "the payer's cost was zero and this account paid the fee". Read it here because
- * this process already has a web-sdk that understands sponsored summaries.
- */
-async function receiptOf(transaction) {
-  const client = new ConcordiumGRPCWebClient(
-    process.env.PENNY_X402_GRPC ?? 'https://grpc.testnet.concordium.com',
-    20000,
-  );
-  try {
-    for (let attempt = 0; attempt < 6; attempt++) {
-      const status = await client.getBlockItemStatus(TransactionHash.fromHexString(transaction));
-      const parsed = JSON.parse(
-        JSON.stringify(status, (_k, v) => (typeof v === 'bigint' ? String(v) : v)),
-      );
-      const summary = parsed.outcome?.summary;
-      if (parsed.status === 'finalized' && summary?.sponsor?.cost != null) {
-        return {
-          sender: summary.sender ?? null,
-          senderCost: String(summary.cost),
-          sponsor: summary.sponsor.sponsor ?? null,
-          sponsorCost: String(summary.sponsor.cost),
-          energyCost: summary.energyCost?.value != null ? String(summary.energyCost.value) : null,
-          transactionType: summary.transactionType ?? null,
-          transfer: summary.transfer
-            ? { amount: String(summary.transfer.amount), to: summary.transfer.to }
-            : null,
-        };
-      }
-      await new Promise((r) => setTimeout(r, 3000));
-    }
-    return { error: 'no finalized summary with a sponsor charge' };
-  } catch (e) {
-    return { error: e.message };
-  } finally {
-    if (client.shutdown) await client.shutdown().catch(() => {});
-  }
 }
 
 function emit(result, code) {
