@@ -212,7 +212,9 @@ async function stageAccounts() {
   log('');
   log('and this block in the engine .env, so the demo records without a guess:');
   log('  X402_PAY=1');
-  log('  DRY_RUN=0');
+  log(
+    '  DRY_RUN=0                          # the engine-wide switch: it stops simulating, not just x402',
+  );
   log('  CONCORDIUM_NETWORK=testnet');
   log(`  X402_PAYER_SEED_PATH=${seedPath}`);
   log('  X402_PAYER_CREDENTIAL=1            # the payer is credential 1 of this seed');

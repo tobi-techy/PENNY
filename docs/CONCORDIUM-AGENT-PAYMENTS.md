@@ -218,7 +218,7 @@ for that. They are seven lines, and a missing one is a refusal, not a simulation
 
 ```bash
 X402_PAY=1
-DRY_RUN=0
+DRY_RUN=0                          # the engine-wide switch: it stops simulating, not just x402
 CONCORDIUM_NETWORK=testnet
 X402_PAYER_SEED_PATH=$CONCORDIUM_STATE_DIR/seed.txt
 X402_PAYER_CREDENTIAL=1
@@ -226,9 +226,11 @@ X402_PAYER_ACCOUNT=<the payer address from config/concordium-testnet-accounts.js
 X402_MAX_CCD=1
 ```
 
-`X402_MAX_CCD` defaults to `0.05` CCD and Guard quotes `0.5` CCD, so the default
-ceiling is below the price on purpose: nothing spends without a person raising the
-ceiling to cover it. `provision-testnet.mjs accounts` prints exactly this block
+`DRY_RUN=0` is the engine's global switch, not an x402 one: pasting the block stops the
+engine simulating anything, so set that line deliberately rather than as part of a
+copy-paste. `X402_MAX_CCD` defaults to `0.05` CCD and Guard quotes `0.5` CCD, so the
+default ceiling is below the price on purpose: nothing spends without a person raising
+the ceiling to cover it. `provision-testnet.mjs accounts` prints exactly this block
 with the deployed addresses filled in, which is the copy to paste rather than one
 reconstructed from source at record time.
 

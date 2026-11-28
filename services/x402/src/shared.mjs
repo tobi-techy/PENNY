@@ -55,7 +55,21 @@ export function readTestnetAccounts() {
  * can never be satisfied. The engine passes this name to the payer it spawns,
  * so the printed provisioning recipe and the signer read the same variable.
  */
-export const CREDENTIAL = Number(process.env.PENNY_X402_PAYER_CREDENTIAL ?? 0);
+function readCredential() {
+  if (process.env.PENNY_CONCORDIUM_CREDENTIAL !== undefined) {
+    throw new Error(
+      'PENNY_CONCORDIUM_CREDENTIAL is retired: set PENNY_X402_PAYER_CREDENTIAL instead. ' +
+        'Falling back to credential 0 would sign as a different account than the one named.',
+    );
+  }
+  const raw = process.env.PENNY_X402_PAYER_CREDENTIAL ?? '0';
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`PENNY_X402_PAYER_CREDENTIAL must be a credential index, got "${raw}"`);
+  }
+  return Number(raw);
+}
+
+export const CREDENTIAL = readCredential();
 
 /**
  * The account a credential controls.
