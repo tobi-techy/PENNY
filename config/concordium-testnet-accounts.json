@@ -42,5 +42,23 @@
       "balanceAtomic": "20000000000",
       "faucetFundedAt": "2026-11-28T19:29:35.769Z"
     }
+  },
+  "buyerAgent": {
+    "slug": "buyer",
+    "name": "Penny Testnet Buyer",
+    "ownerRole": "payer",
+    "ownerAccount": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+    "tokenId": "1560",
+    "tokenIdHex": "1806000000000000",
+    "badge": "JyP9ULhEh2TBwC1YG3JdN",
+    "cardUrl": "https://raw.githubusercontent.com/tobi-techy/penny/x402-settlement-proof/agents/buyer/agent-card.json",
+    "cardSha256": "e606b1250d994e6b86e2c427f744d67de6240f8ba0a204b0c09f27c6a2f705fa",
+    "registerTx": "045a531139728416851e956637b33d52f69d43c526fbb9acaad33a1b3bea7136",
+    "registerExplorer": "https://ccdexplorer.io/testnet/transaction/045a531139728416851e956637b33d52f69d43c526fbb9acaad33a1b3bea7136",
+    "pinTx": "1e864c83617dc6cf5ef90744771ba28927ba2e72f40863d6a22095d59671f7c5",
+    "pinExplorer": "https://ccdexplorer.io/testnet/transaction/1e864c83617dc6cf5ef90744771ba28927ba2e72f40863d6a22095d59671f7c5",
+    "badgeCheckUrl": "https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9ULhEh2TBwC1YG3JdN?network=testnet",
+    "badgeValid": true,
+    "checkedAt": "2026-11-28T19:31:56.760Z"
   }
 }

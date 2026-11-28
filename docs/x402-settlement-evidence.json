@@ -1,0 +1,133 @@
+{
+  "capturedAt": "2026-11-28T19:37:38.321Z",
+  "network": "testnet",
+  "chainId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "networkId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "seller": {
+    "origin": "http://localhost:4020",
+    "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+    "priceAtomic": "500000",
+    "payToSource": "seller /health, resolved from the CIS-8004 agentWallet of Guard’s token"
+  },
+  "accounts": {
+    "sponsor": {
+      "address": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "explorer": "https://ccdexplorer.io/testnet/account/3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "role": "facilitator fee sponsor; never the payer or the payee"
+    },
+    "payer": {
+      "address": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "explorer": "https://ccdexplorer.io/testnet/account/4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "role": "pays; owns the buyer agent token"
+    },
+    "payee": {
+      "address": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "explorer": "https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "role": "Guard’s registry wallet"
+    },
+    "control": {
+      "address": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "explorer": "https://ccdexplorer.io/testnet/account/3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "role": "funded, no agent token: the badge gate must refuse it"
+    }
+  },
+  "settlement": {
+    "httpStatus": 200,
+    "settled": true,
+    "transaction": "d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837",
+    "amountAtomic": "500000",
+    "asset": "CCD",
+    "payer": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+    "payee": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+    "payerCredential": 1,
+    "response": {
+      "reviewer": "Guard",
+      "tokenId": "1170",
+      "badge": "JyP9WeDVZoYEmqQfdWWtd",
+      "subject": "acme-ltd",
+      "verdict": "caution",
+      "notes": [
+        "Reviewed \"acme-ltd\" against the crew's standing policy.",
+        "This is a demonstration review, not financial or legal advice."
+      ],
+      "paidBy": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "settledIn": "CCD on Concordium testnet",
+      "registry": "https://agent-registry-mcp.concordium.com"
+    },
+    "exitCode": 0,
+    "receipt": {
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "senderCost": "0",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5373126",
+      "energyCost": "635",
+      "transactionType": "transfer",
+      "transfer": {
+        "amount": "500000",
+        "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT"
+      }
+    }
+  },
+  "balances": {
+    "before": {
+      "sponsor": "19973124820",
+      "payer": "19962185591",
+      "payee": "19779914010",
+      "control": "20000000000"
+    },
+    "afterSettlement": {
+      "sponsor": "19967751694",
+      "payer": "19961685591",
+      "payee": "19780414010",
+      "control": "20000000000"
+    },
+    "afterRefusal": {
+      "sponsor": "19967751694",
+      "payer": "19961685591",
+      "payee": "19780414010",
+      "control": "20000000000"
+    },
+    "settlementDelta": {
+      "sponsor": "-5373126",
+      "payer": "-500000",
+      "payee": "500000",
+      "control": "0"
+    },
+    "refusalDelta": {
+      "sponsor": "0",
+      "payer": "0",
+      "payee": "0",
+      "control": "0"
+    }
+  },
+  "refusal": {
+    "payer": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+    "httpStatus": 403,
+    "settled": false,
+    "error": "{\"error\":\"verified_badge_required\",\"message\":\"This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.\",\"payer\":\"3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA\",\"how\":\"https://agent-registry.concordium.com/\",\"detail\":{\"valid\":0,\"agen",
+    "response": {
+      "error": "verified_badge_required",
+      "message": "This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.",
+      "payer": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "how": "https://agent-registry.concordium.com/",
+      "detail": {
+        "valid": 0,
+        "agents": 0
+      }
+    },
+    "exitCode": 1
+  },
+  "checks": {
+    "payerDebited": true,
+    "payeeCredited": true,
+    "sponsorPaidFee": true,
+    "payerIsNotPayee": true,
+    "payerIsNotSponsor": true,
+    "settled": true,
+    "payerPaidNoFee": true,
+    "sponsorChargedOnChain": true,
+    "refusalRefused": true,
+    "refusalMovedNothing": true
+  }
+}

@@ -19,10 +19,10 @@
 // sponsor, payer and payee to be three different accounts, and a demo where the
 // payer is the payee proves nothing.
 
-import { AccountAddress } from '@concordium/web-sdk';
+import { AccountAddress, ConcordiumGRPCWebClient, TransactionHash } from '@concordium/web-sdk';
 import { getExplorerTxUrl } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
-import { decodePaymentResponseHeader } from '@x402/core/http';
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
 import { accountForCredential, CAIP2, loadSigner, NETWORK } from './shared.mjs';
 
@@ -38,11 +38,54 @@ function note(...parts) {
   else console.log(line);
 }
 
+/**
+ * What the settlement cost, and who it cost. Concordium records the sponsor's
+ * charge beside the sender's, so the finalized summary is what turns "settled" into
+ * "the payer's cost was zero and this account paid the fee". Read it here because
+ * this process already has a web-sdk that understands sponsored summaries.
+ */
+async function receiptOf(transaction) {
+  const client = new ConcordiumGRPCWebClient(
+    process.env.PENNY_X402_GRPC ?? 'https://grpc.testnet.concordium.com',
+    20000,
+  );
+  try {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const status = await client.getBlockItemStatus(TransactionHash.fromHexString(transaction));
+      const parsed = JSON.parse(
+        JSON.stringify(status, (_k, v) => (typeof v === 'bigint' ? String(v) : v)),
+      );
+      const summary = parsed.outcome?.summary;
+      if (parsed.status === 'finalized' && summary?.sponsor?.cost != null) {
+        return {
+          sender: summary.sender ?? null,
+          senderCost: String(summary.cost),
+          sponsor: summary.sponsor.sponsor ?? null,
+          sponsorCost: String(summary.sponsor.cost),
+          energyCost: summary.energyCost?.value != null ? String(summary.energyCost.value) : null,
+          transactionType: summary.transactionType ?? null,
+          transfer: summary.transfer
+            ? { amount: String(summary.transfer.amount), to: summary.transfer.to }
+            : null,
+        };
+      }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    return { error: 'no finalized summary with a sponsor charge' };
+  } catch (e) {
+    return { error: e.message };
+  } finally {
+    if (client.shutdown) await client.shutdown().catch(() => {});
+  }
+}
+
 function emit(result, code) {
   if (JSON_MODE) {
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } else {
-    note(`result: ${result.settled ? 'settled' : 'not settled'}${result.transaction ? ` tx ${result.transaction}` : ''}`);
+    note(
+      `result: ${result.settled ? 'settled' : 'not settled'}${result.transaction ? ` tx ${result.transaction}` : ''}`,
+    );
     if (result.error) note('error:', result.error);
   }
   process.exitCode = code;
@@ -74,6 +117,7 @@ const result = {
   payerCredential: credential,
   error: null,
   response: null,
+  receipt: null,
 };
 
 note(`payer ${payer.address} (credential ${credential}, from ${payer.source})`);
@@ -81,8 +125,19 @@ note(`per-payment cap ${MAX_PER_PAYMENT} atomic CCD`);
 note(`requesting ${url}`);
 
 // First leg: the 402 quote is free, and it is how a buyer learns the price and
-// the payee. Reading it before signing is also what lets us refuse a run where
-// the paying account is the account being paid.
+// the payee. x402 v2 carries the requirements in the PAYMENT-REQUIRED header and
+// leaves the body as a bare error, so the header is what we read.
+function decodeRequired(response) {
+  const header = response.headers.get('PAYMENT-REQUIRED');
+  if (!header) return null;
+  try {
+    return decodePaymentRequiredHeader(header);
+  } catch (e) {
+    note(`quote header did not decode: ${e.message}`);
+    return null;
+  }
+}
+
 let quote;
 try {
   const quoted = await fetch(url, { signal: AbortSignal.timeout(30000) });
@@ -94,7 +149,7 @@ try {
     emit(result, 1);
     process.exit(1);
   }
-  quote = await quoted.json().catch(() => null);
+  quote = decodeRequired(quoted);
 } catch (e) {
   result.error = `quote failed: ${e.message}`;
   emit(result, 1);
@@ -103,9 +158,13 @@ try {
 
 const requirement = quote?.accepts?.[0] ?? quote?.paymentRequirements;
 result.payee = requirement?.payTo ?? null;
-result.amountAtomic = String(
-  requirement?.price?.amount ?? requirement?.maxAmountRequired ?? requirement?.price ?? '',
-) || null;
+const quotedAmount =
+  requirement?.amount ??
+  requirement?.price?.amount ??
+  requirement?.maxAmountRequired ??
+  requirement?.price;
+result.amountAtomic = quotedAmount == null || quotedAmount === '' ? null : String(quotedAmount);
+result.asset = requirement?.asset ?? result.asset;
 note(`quote: ${result.amountAtomic ?? '?'} atomic ${result.asset} to ${result.payee}`);
 
 if (result.payee && result.payee === payer.address) {
@@ -150,9 +209,12 @@ if (settlementHeader) {
   const settlement = decodePaymentResponseHeader(settlementHeader);
   result.settled = settlement.success === true;
   result.transaction = settlement.transaction ?? null;
-  if (result.transaction) result.explorerUrl = getExplorerTxUrl(network, result.transaction) ?? null;
+  if (result.transaction)
+    result.explorerUrl = getExplorerTxUrl(network, result.transaction) ?? null;
   if (settlement.errorReason) result.error = settlement.errorReason;
-  note(`settled: ${result.settled ? 'yes' : 'no'}${result.transaction ? ` tx ${result.transaction}` : ''}`);
+  note(
+    `settled: ${result.settled ? 'yes' : 'no'}${result.transaction ? ` tx ${result.transaction}` : ''}`,
+  );
 } else {
   note('no settlement header');
   if (!response.ok) result.error = result.error ?? body.slice(0, 300);
@@ -162,6 +224,16 @@ try {
   result.response = JSON.parse(body);
 } catch {
   result.response = body.slice(0, 800);
+}
+if (result.transaction) {
+  result.receipt = await receiptOf(result.transaction);
+  if (result.receipt.sponsorCost) {
+    note(
+      `receipt: payer cost ${result.receipt.senderCost}, fee ${result.receipt.sponsorCost} paid by ${result.receipt.sponsor}`,
+    );
+  } else {
+    note(`receipt: ${result.receipt.error ?? 'unavailable'}`);
+  }
 }
 if (!JSON_MODE) console.log(JSON.stringify(result.response, null, 2));
 

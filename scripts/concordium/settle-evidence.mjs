@@ -80,10 +80,28 @@ console.log(`payTo ${payee} price ${health.price} atomic CCD`);
 console.log(`sponsor ${sponsor}  payer ${payer}  control ${control}`);
 
 const addresses = { sponsor, payer, payee, control };
+
+/**
+ * A balance that could not be read must never be recorded as zero: `balance()`
+ * answers 0n for an account it cannot fetch, which a refusal check would read as
+ * "nothing moved". Three attempts, then fail the run.
+ */
+async function strictBalance(address) {
+  for (let attempt = 1; ; attempt++) {
+    const value = await balance(address);
+    if (value > 0n) return String(value);
+    if (attempt === 3) throw new Error(`could not read a balance for ${address}`);
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
 const readAll = async () =>
   Object.fromEntries(
     await Promise.all(
-      Object.entries(addresses).map(async ([role, address]) => [role, String(await balance(address))]),
+      Object.entries(addresses).map(async ([role, address]) => [
+        role,
+        await strictBalance(address),
+      ]),
     ),
   );
 
@@ -108,12 +126,33 @@ const evidence = {
   network: 'testnet',
   chainId: accounts.chainId,
   networkId: paid.network,
-  seller: { origin, payTo: payee, priceAtomic: health.price, payToSource: 'seller /health, resolved from the CIS-8004 agentWallet of Guard\u2019s token' },
+  seller: {
+    origin,
+    payTo: payee,
+    priceAtomic: health.price,
+    payToSource: 'seller /health, resolved from the CIS-8004 agentWallet of Guard\u2019s token',
+  },
   accounts: {
-    sponsor: { address: sponsor, explorer: explorerAccount(sponsor), role: 'facilitator fee sponsor; never the payer or the payee' },
-    payer: { address: payer, explorer: explorerAccount(payer), role: 'pays; owns the buyer agent token' },
-    payee: { address: payee, explorer: explorerAccount(payee), role: 'Guard\u2019s registry wallet' },
-    control: { address: control, explorer: explorerAccount(control), role: 'funded, no agent token: the badge gate must refuse it' },
+    sponsor: {
+      address: sponsor,
+      explorer: explorerAccount(sponsor),
+      role: 'facilitator fee sponsor; never the payer or the payee',
+    },
+    payer: {
+      address: payer,
+      explorer: explorerAccount(payer),
+      role: 'pays; owns the buyer agent token',
+    },
+    payee: {
+      address: payee,
+      explorer: explorerAccount(payee),
+      role: 'Guard\u2019s registry wallet',
+    },
+    control: {
+      address: control,
+      explorer: explorerAccount(control),
+      role: 'funded, no agent token: the badge gate must refuse it',
+    },
   },
   settlement: {
     httpStatus: paid.httpStatus,
@@ -127,6 +166,7 @@ const evidence = {
     payerCredential: paid.payerCredential,
     response: paid.response,
     exitCode: paid.exitCode,
+    receipt: paid.receipt,
   },
   balances: {
     before,
@@ -157,10 +197,15 @@ evidence.checks.sponsorPaidFee = BigInt(d.sponsor) < 0n;
 evidence.checks.payerIsNotPayee = evidence.settlement.payer !== evidence.settlement.payee;
 evidence.checks.payerIsNotSponsor = evidence.settlement.payer !== sponsor;
 evidence.checks.settled = evidence.settlement.settled === true;
-evidence.checks.refusalRefused = evidence.refusal.httpStatus === 403 && evidence.refusal.settled === false;
+const fee = evidence.settlement.receipt;
+evidence.checks.payerPaidNoFee =
+  fee?.senderCost === '0' && fee?.sender === evidence.settlement.payer;
+evidence.checks.sponsorChargedOnChain =
+  fee?.sponsor === sponsor && Boolean(fee?.sponsorCost) && `-${fee.sponsorCost}` === d.sponsor;
+evidence.checks.refusalRefused =
+  evidence.refusal.httpStatus === 403 && evidence.refusal.settled === false;
 const r = evidence.balances.refusalDelta;
-evidence.checks.refusalMovedNothing =
-  Object.values(r).every((v) => v === '0');
+evidence.checks.refusalMovedNothing = Object.values(r).every((v) => v === '0');
 
 writeFileSync(OUT, `${JSON.stringify(evidence, null, 2)}\n`);
 console.log(`\nwrote ${OUT}`);
@@ -182,7 +227,7 @@ const markdown = `
 | sponsor (fee) | ${before.sponsor} | ${afterPaid.sponsor} | ${afterRefused.sponsor} | ${d.sponsor} |
 | unbadged control | ${before.control} | ${afterPaid.control} | ${afterRefused.control} | ${r.control} |
 
-The payer's balance fell by exactly the price and Guard's rose by exactly the price; the sponsor's balance fell only by the network fee, which is what makes the payer's "no CCD for gas" claim checkable rather than asserted.
+The transaction itself isolates the fee: its finalized summary records the sender's cost as ${fee?.senderCost} and a sponsor charge of ${fee?.sponsorCost} atomic CCD paid by ${fee?.sponsor}, which matches the sponsor's balance change to the atomic unit. That is what makes the payer's "no CCD for gas" claim checkable rather than asserted: its balance fell by exactly the price, and the sponsor's fall is a network fee, not a payment.
 
 The unbadged control account, funded and holding the same credential family, was refused with HTTP ${evidence.refusal.httpStatus} \`${evidence.refusal.response?.error ?? ''}\` and none of the four balances moved, so the refusal cost it nothing.
 `;

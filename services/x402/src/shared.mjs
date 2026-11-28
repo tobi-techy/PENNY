@@ -73,7 +73,8 @@ export function accountForCredential(credential = CREDENTIAL) {
   const entry = Object.values(accounts?.accounts ?? {}).find(
     (a) => Number(a.credential) === credential,
   );
-  if (entry?.address) return { address: entry.address, source: 'config/concordium-testnet-accounts.json' };
+  if (entry?.address)
+    return { address: entry.address, source: 'config/concordium-testnet-accounts.json' };
   if (credential === 0) {
     return { address: readRegistryConfig().ownerAccount, source: 'config/concordium-agents.json' };
   }

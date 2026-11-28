@@ -72,9 +72,17 @@ const {
 } = await import('./register.mjs');
 
 const ROLES = [
-  { role: 'sponsor', credential: 0, purpose: 'facilitator fee payer; sponsors the transfer it verifies' },
+  {
+    role: 'sponsor',
+    credential: 0,
+    purpose: 'facilitator fee payer; sponsors the transfer it verifies',
+  },
   { role: 'payer', credential: 1, purpose: 'the agent that pays; owns the buyer agent token' },
-  { role: 'control', credential: 2, purpose: 'funded but no agent token; proves the badge gate refuses' },
+  {
+    role: 'control',
+    credential: 2,
+    purpose: 'funded but no agent token; proves the badge gate refuses',
+  },
 ];
 
 const BUYER_SLUG = process.env.CONCORDIUM_BUYER_SLUG ?? 'buyer';
@@ -155,8 +163,7 @@ async function stageAccounts() {
     network: 'testnet',
     chainId: `ccd:${state.chainId}`,
     generatedAt: new Date().toISOString(),
-    note:
-      'Public facts only: addresses, credential numbers and transaction hashes. Key material stays outside the repo, in CONCORDIUM_STATE_DIR. Regenerate with: CONCORDIUM_STATE_DIR=<dir> node scripts/concordium/provision-testnet.mjs accounts',
+    note: 'Public facts only: addresses, credential numbers and transaction hashes. Key material stays outside the repo, in CONCORDIUM_STATE_DIR. Regenerate with: CONCORDIUM_STATE_DIR=<dir> node scripts/concordium/provision-testnet.mjs accounts',
     identity: {
       ipIdentity: 0,
       issuanceStart: 'https://id-service.testnet.concordium.com/api/v1/identity',
@@ -169,8 +176,7 @@ async function stageAccounts() {
 
   for (const { role, credential, purpose } of ROLES) {
     const address = credential === 0 ? state.address : state.extra[credential].address;
-    const credentialTx =
-      credential === 0 ? state.credTx : state.extra[credential].credTx;
+    const credentialTx = credential === 0 ? state.credTx : state.extra[credential].credTx;
     const funded = await fundAddress(address);
     const entry = {
       role,
@@ -199,7 +205,9 @@ async function stageAccounts() {
   log(`  PENNY_CONCORDIUM_SEED=${join(STATE_DIR, 'seed.txt')}`);
   log(`  PENNY_X402_SPONSOR=${accounts.accounts.sponsor.address}`);
   log(`  PENNY_X402_PAYER=${accounts.accounts.payer.address} PENNY_X402_CREDENTIAL=1`);
-  log(`  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_X402_CREDENTIAL=2`);
+  log(
+    `  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_X402_CREDENTIAL=2`,
+  );
   return accounts;
 }
 
@@ -231,23 +239,31 @@ async function stageBuyer() {
         },
         stdio: 'inherit',
       });
-      child.on('close', (code) => (code === 0 ? done() : fail(new Error(`build-cards exited ${code}`))));
+      child.on('close', (code) =>
+        code === 0 ? done() : fail(new Error(`build-cards exited ${code}`)),
+      );
     });
   }
 
   const cardBytes = readFileSync(cardPath);
   const localSha = createHash('sha256').update(cardBytes).digest('hex');
 
-  if (!(agent.cardSha === localSha && agent.cardUrl === cardUrl)) {
+  // build-cards already records the hash locally, so the pin itself is the fact
+  // to test: a card can be built and never pinned, and then the chain has no URI.
+  if (!(agent.pinTx && agent.cardSha === localSha && agent.cardUrl === cardUrl)) {
     const served = await fetch(cardUrl, { signal: AbortSignal.timeout(20000) }).catch(() => null);
     if (!served?.ok) {
       log(`card is not published yet: ${cardUrl} -> ${served?.status ?? 'no response'}`);
       log(`commit and push ${cardPath} to the branch that URL names, then re-run this stage`);
       return null;
     }
-    const servedSha = createHash('sha256').update(Buffer.from(await served.arrayBuffer())).digest('hex');
+    const servedSha = createHash('sha256')
+      .update(Buffer.from(await served.arrayBuffer()))
+      .digest('hex');
     if (servedSha !== localSha) {
-      throw new Error(`published card bytes (${servedSha}) do not match the local card (${localSha})`);
+      throw new Error(
+        `published card bytes (${servedSha}) do not match the local card (${localSha})`,
+      );
     }
     await pinAgent(state, signer, BUYER_SLUG, cardUrl, address);
   } else {
