@@ -225,21 +225,34 @@ open or takes the seller down; neither is acceptable.
 
 A live badge says who the payee is; it does not say it is the address the card was
 drawn for, and a seller can rotate from one badged address to another between the card
-and the press. So the engine also passes the address it drew the card for as
-`PENNY_X402_EXPECT_PAYEE`, and the same gate refuses any 402 on this network naming a
-different one, exit code `3` and nothing signed:
+and the press. The gate therefore takes that address as an argument, from
+`PENNY_X402_EXPECT_PAYEE`, and refuses any 402 on this network naming a different one,
+exit code `3` and nothing signed:
 
 ```
 payee_changed: the 402 asks for 2zRdeS… on ccd:4221332d34e1694168c2a0c0b3fd0f27, the card was drawn for 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT
 ```
 
-Once a settlement has a transaction hash, the child stamps the address and amount the
+The variable is the entire enforcement: `pay.mjs` reads it at startup and a caller that
+does not set it gets the registry check only, because the buyer has no other way to
+learn which address a card was drawn for. Nothing in this branch sets it yet — wiring
+the drawn card's payee through to the press is the engine's half of the guard, and it
+ships with the engine change rather than with this buyer. Until it lands, this refusal
+covers presses whose caller passes the address (`PENNY_X402_EXPECT_PAYEE=3ewJGpdg… node
+services/x402/src/pay.mjs <url>`); a caller that does not pass it has only the badge
+check, so a rotation between two badged addresses reaches the seller's account.
+
+Once the receipt carries the transfer, the child stamps the address and amount the
 chain moved, so the engine checks the payment rather than the quote it started from:
 
 ```
 [20:20:50] payee=3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT
 [20:20:50] amount=500000
 ```
+
+Nothing is stamped when the receipt never arrived: with no transfer read, `payee` and
+`amountAtomic` still hold the seller's quote and `receipt.error` says why the read
+failed, so a line claiming those values were moved would be wrong.
 
 The seller exposes its own badge read, so a buyer can check the payee before signing:
 

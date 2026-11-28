@@ -63,10 +63,10 @@ function emit(result, code) {
 const MAX_PER_PAYMENT = process.env.PENNY_X402_MAX_PER_PAYMENT ?? '2000000';
 
 /**
- * The address the card was drawn for. The engine sets it; when it is present a 402
- * that names any other payee on this network is refused before anything is signed,
- * which is the half of the promise a badge check cannot keep: a badged seller can
- * still change its address between the card and the press.
+ * The address the card was drawn for, passed by whoever drew it. When it is present a
+ * 402 that names any other payee on this network is refused before anything is
+ * signed, which is the half of the promise a badge check cannot keep: a badged seller
+ * can still change its address between the card and the press.
  */
 const EXPECT_PAYEE = process.env.PENNY_X402_EXPECT_PAYEE?.trim() || null;
 
@@ -276,9 +276,10 @@ if (result.transaction) {
 }
 
 // What the chain moved, stamped for the engine to check against the card it drew.
-// These are read from the receipt above when one arrived, so they are the paid
-// address and amount rather than the ones the seller quoted.
-if (result.settled && result.transaction) {
+// Stamped only when the receipt carried the transfer: without one, `payee` and
+// `amountAtomic` are still the seller's quote, and a parent reading these lines as
+// chain state would be checking the quote as if it were the payment.
+if (result.settled && result.receipt?.transfer) {
   note(`payee=${result.payee}`);
   note(`amount=${result.amountAtomic}`);
 }

@@ -19,9 +19,12 @@
 // a badged payee: which one the scheme chooses is not ours to predict.
 //
 // The same fetch is the one place an *expected* payee can be enforced. When the
-// engine drew a card for an address, it passes that address in
+// caller knows which address the card was drawn for, it passes it in
 // (PENNY_X402_EXPECT_PAYEE); a 402 that names any other payee on this network is
-// refused on the quote being signed, not after a transfer has gone to it.
+// refused on the quote being signed, not after a transfer has gone to it. That
+// address comes from the environment, so the guard is only as good as the caller:
+// nothing in this repository sets it today, and a parent that draws a card without
+// passing it gets the registry check alone.
 
 import { decodePaymentRequiredHeader } from '@x402/core/http';
 import { CAIP2, NETWORK } from './shared.mjs';
