@@ -1,8 +1,8 @@
 import {
-  AnyCheckResponseSchema,
   type BadgeCheckResponse,
   BadgeCheckResponseSchema,
   type OwnerCheckResponse,
+  OwnerCheckResponseSchema,
 } from './schemas.ts';
 import type { BadgeCheck, ConcordiumNetwork, OwnerVerifyResult, VerifyResult } from './types.ts';
 import { verdictOf } from './verdict.ts';
@@ -130,52 +130,58 @@ export class ConcordiumClient {
       const payload = await this.getJson(
         `/v1/check-badge/${encodeURIComponent(account)}?network=${network}`,
       );
-      const parsed = AnyCheckResponseSchema.safeParse(payload);
-      if (!parsed.success) {
-        throw new ConcordiumClientError(
+      const invalid = (shape: string) =>
+        new ConcordiumClientError(
           'invalid_response',
-          'owner check response did not match the expected shape',
+          `${shape} check response did not match the expected shape`,
         );
-      }
-      if (!isOwnerResponse(parsed.data)) {
-        // An account-shaped query answered with a single badge: honour it.
-        const one = toBadgeCheck(parsed.data as BadgeCheckResponse);
+
+      // Pick the branch from the raw payload before parsing anything. The badge
+      // schema is loose and only requires `badge_valid`, so it would accept an
+      // owner body and hand back its agent entries unvalidated.
+      if (isOwnerResponse(payload)) {
+        const parsed = OwnerCheckResponseSchema.safeParse(payload);
+        if (!parsed.success) throw invalid('owner');
+        const agents = parsed.data.agents.map(toBadgeCheck);
+        const verdicts = agents.map(verdictOf);
+        const validCount = verdicts.filter((v) => v === 'verified').length;
+        // One agent that is not verified is not "verified"; the account is only
+        // clean when every agent under it passes.
+        const verdict: OwnerVerifyResult['verdict'] = verdicts.every((v) => v === 'unknown')
+          ? 'unknown'
+          : verdicts.includes('revoked')
+            ? 'revoked'
+            : verdicts.every((v) => v === 'verified')
+              ? 'verified'
+              : 'invalid';
         return {
-          verdict: verdictOf(one),
+          verdict,
           badge: account,
           account,
           network,
           checkedAt,
-          check: one,
-          agents: [one],
-          validCount: one.badgeValid ? 1 : 0,
-          invalidCount: one.badgeValid ? 0 : 1,
+          check: agents[0] ?? emptyCheck(network),
+          agents,
+          validCount,
+          invalidCount: agents.length - validCount,
         };
       }
-      const owner = parsed.data;
-      const agents = owner.agents.map(toBadgeCheck);
-      const validCount = agents.filter((a) => a.badgeValid).length;
-      const invalidCount = agents.length - validCount;
-      // One bad agent among many is not "verified"; the account is only clean
-      // when every agent under it passes.
-      const verdict: OwnerVerifyResult['verdict'] =
-        agents.length === 0
-          ? 'unknown'
-          : agents.some((a) => verdictOf(a) === 'revoked')
-            ? 'revoked'
-            : validCount === agents.length
-              ? 'verified'
-              : 'invalid';
+
+      // An account-shaped query answered with a single badge: honour it.
+      const parsed = BadgeCheckResponseSchema.safeParse(payload);
+      if (!parsed.success) throw invalid('badge');
+      const one = toBadgeCheck(parsed.data);
+      const oneVerdict = verdictOf(one);
       return {
-        verdict,
+        verdict: oneVerdict,
         badge: account,
         account,
         network,
         checkedAt,
-        check: agents[0] ?? emptyCheck(network),
-        agents,
-        validCount,
-        invalidCount,
+        check: one,
+        agents: [one],
+        validCount: oneVerdict === 'verified' ? 1 : 0,
+        invalidCount: oneVerdict === 'verified' ? 0 : 1,
       };
     } catch (error) {
       const clientError = asClientError(error);
