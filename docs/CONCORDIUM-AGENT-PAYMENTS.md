@@ -120,7 +120,7 @@ The failure mode is a bolted-on payment demo that a judge reads as decorative â€
 
 ## Build status, 28 Nov 2026
 
-Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on. Provisioning is `scripts/concordium/provision-testnet.mjs`. The settlement numbers below are written by `scripts/concordium/settle-evidence.mjs` against the live stack and checked into `docs/x402-settlement-evidence.json`, beside a `guardPress` record that script carries forward untouched: that one was written by hand from a press run, and nothing in the repo reproduces it.
+Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on. Provisioning is `scripts/concordium/provision-testnet.mjs`. The settlement numbers below are written by `scripts/concordium/settle-evidence.mjs` against the live stack and checked into `docs/x402-settlement-evidence.json`, beside a `guardPress` record that script carries forward untouched: that one was written by hand from a press run, and nothing in the repo reproduces it. The script reads that record before it pays anything and stops on a file it cannot parse, so a conflicted merge cannot cost a capture or the record.
 
 | Piece | State |
 | --- | --- |

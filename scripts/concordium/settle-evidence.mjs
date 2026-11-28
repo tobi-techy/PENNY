@@ -33,6 +33,20 @@ const PAY_CLI = join(REPO, 'services/x402/src/pay.mjs');
 const ACCOUNTS = join(REPO, 'config/concordium-testnet-accounts.json');
 const OUT = join(REPO, 'docs/x402-settlement-evidence.json');
 
+// The press record in this file is not produced here: it comes from a run of the
+// engine's press route on the trust-surface tree. Read it before anything pays, so a
+// file this run cannot parse — conflict markers from a merge included — stops it with
+// nothing spent, and attach it below so a capture never drops the only record it has.
+const carriedPress = (() => {
+  try {
+    return JSON.parse(readFileSync(OUT, 'utf8')).guardPress;
+  } catch (e) {
+    // A missing file is a first run, which has nothing to carry.
+    if (e.code === 'ENOENT') return undefined;
+    throw e;
+  }
+})();
+
 const args = process.argv.slice(2);
 const urlFlag = args.indexOf('--url');
 const url = urlFlag >= 0 ? args[urlFlag + 1] : 'http://localhost:4020/guard/review?topic=acme-ltd';
@@ -207,17 +221,7 @@ evidence.checks.refusalRefused =
 const r = evidence.balances.refusalDelta;
 evidence.checks.refusalMovedNothing = Object.values(r).every((v) => v === '0');
 
-// The press record in this file is not produced here: it comes from a run of the
-// engine's press route on the trust-surface tree. Carry it forward so a
-// regeneration of the settlement capture does not delete the only evidence it has.
-const carried = (() => {
-  try {
-    return JSON.parse(readFileSync(OUT, 'utf8')).guardPress;
-  } catch {
-    return undefined;
-  }
-})();
-if (carried) evidence.guardPress = carried;
+if (carriedPress) evidence.guardPress = carriedPress;
 
 writeFileSync(OUT, `${JSON.stringify(evidence, null, 2)}\n`);
 console.log(`\nwrote ${OUT}`);
