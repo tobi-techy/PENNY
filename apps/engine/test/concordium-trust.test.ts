@@ -717,6 +717,71 @@ describe('the quote card: the press is what pays', () => {
     expect(done.lines).toContainEqual({ label: 'Paid', value: '0.25 CCD' });
   });
 
+  test('a retry copy that cannot be delivered still hands the card back', async () => {
+    paid = [];
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    liveVerdict = 'unavailable';
+    const cards = t.engine.services.cards;
+    const realUpdate = cards.update.bind(cards);
+    cards.update = async () => {
+      throw new Error('transport is down');
+    };
+    try {
+      const res = await press(token, 'pay_agent');
+      expect(res.status).toBe(500);
+    } finally {
+      cards.update = realUpdate;
+      liveVerdict = 'verified';
+    }
+
+    // The edit failed, so nothing was said in the thread; the card itself must
+    // not be left mid-claim, because `approving` is a spinner nobody can press
+    // and pressing again is exactly what this branch asks for.
+    const stuck = await cardOf(token);
+    expect(stuck.state).toBe('ready');
+    expect(stuck.buttons.map((b) => b.id)).toContain('pay_agent');
+    expect(paid).toEqual([]);
+
+    const retry = await press(token, 'pay_agent');
+    expect(retry.status).toBe(200);
+    expect(paid).toHaveLength(1);
+    expect((await cardOf(token)).state).toBe('done');
+  });
+
+  test('a payment that settles ends the card even when the edit cannot be sent', async () => {
+    paid = [];
+    payResult = {
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    const cards = t.engine.services.cards;
+    const realUpdate = cards.update.bind(cards);
+    cards.update = async () => {
+      throw new Error('transport is down');
+    };
+    try {
+      const res = await press(token, 'pay_agent');
+      expect(res.status).toBe(500);
+    } finally {
+      cards.update = realUpdate;
+    }
+
+    // Money moved and the thread never heard about it, so the stored card has to
+    // carry the outcome: a card left `approving` would read as a payment that
+    // never happened and invite a second one.
+    const row = await cardOf(token);
+    expect(row.state).toBe('done');
+    expect(copyOf(row)).toContain(TX);
+    expect(row.lines).toContainEqual({ label: 'Paid', value: '0.25 CCD' });
+    expect(paid).toHaveLength(1);
+  });
+
   test('a payment the facilitator refuses leaves the card failed with its reason', async () => {
     paid = [];
     payResult = { status: 'refused', reason: 'insufficient funds in payer account' };

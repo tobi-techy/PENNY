@@ -316,10 +316,13 @@ export function settlementOfText(stdout: string): Reported | null {
     unbadgedReason = unbadged[1].trim();
   }
 
-  // Only the lines the payer prints beside the decision, and only directly after
-  // it. `payee=` and `amount=` are what make a settlement checkable: they say
-  // which account was paid and for how much, so the engine can hold the receipt
-  // to the card the person pressed instead of taking "settled: yes" on trust.
+  // Only the stamped lines, and only from the decision onwards. `payee` and
+  // `amount` are what make a settlement checkable: they say which account was
+  // paid and for how much, so the engine can hold the receipt to the card the
+  // person pressed instead of taking "settled: yes" on trust. The child prints
+  // them with `=`, a hand-run of the same code may print `:`, and unrelated
+  // stamped lines (`receipt: …`, `paid … to …`) sit between them and the
+  // decision, so every stamped line is read and the first of each key wins.
   let explorerUrl: string | null = null;
   let payee: string | null = null;
   let amountAtomic: string | null = null;
@@ -330,22 +333,18 @@ export function settlementOfText(stdout: string): Reported | null {
       if (e[1] !== NONE_URL && !explorerUrl) explorerUrl = e[1];
       continue;
     }
-    const p = /^payee:\s*(\S+)/i.exec(line);
+    const p = /^payee\s*[=:]\s*(\S+)/i.exec(line);
     if (p?.[1]) {
       if (p[1] !== NONE_URL && !payee) payee = p[1];
       continue;
     }
-    const a = /^amount:\s*(\d+)/i.exec(line);
+    const a = /^amount\s*[=:]\s*(\d+)/i.exec(line);
     if (a?.[1]) {
       if (!amountAtomic) amountAtomic = a[1];
       continue;
     }
     const r = /^reason:\s*(.+)$/i.exec(line);
-    if (r?.[1]) {
-      if (!reason) reason = r[1].trim();
-      continue;
-    }
-    break;
+    if (r?.[1] && !reason) reason = r[1].trim();
   }
 
   return {

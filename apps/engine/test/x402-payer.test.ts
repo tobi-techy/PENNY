@@ -111,6 +111,25 @@ const SETTLED_STAMPED = [
   '{"verdict":"pass"}',
 ].join('\n');
 
+/**
+ * The same settlement as `pay.mjs` actually prints it at `services/x402/src/pay.mjs:283`,
+ * `payee=` and `amount=` with an `=` and with a receipt line between them and the
+ * decision. A separator the engine does not accept reads as "the payer never said
+ * which account it paid", which turns every settled press into "Couldn't confirm
+ * that payment" on camera.
+ */
+const SETTLED_EQUALS = [
+  '[12:00:01] paying as 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe',
+  '[12:00:01] per-payment cap 250000 atomic CCD',
+  '[12:00:02] HTTP 200',
+  `[12:00:02] settled: yes tx ${TX}`,
+  '[12:00:02] receipt: payer cost 0, fee 5380604 paid by 3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9',
+  '[12:00:02] payee=3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
+  '[12:00:02] amount=250000',
+  '[12:00:02] payee badge: Verified by Concordium',
+  '{"verdict":"pass"}',
+].join('\n');
+
 /** What `services/x402/src/pay.mjs` printed before those stamps existed. */
 const SETTLED_LINES = [
   '[12:00:01] paying as 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
@@ -249,6 +268,36 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     expect(m.status).toBe('unknown');
     if (m.status !== 'unknown') throw new Error('unreachable');
     expect(m.reason).toContain('different account');
+  });
+
+  test('the stamps the child really prints, with an `=`, are read as the receipt', async () => {
+    const cardPayee = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
+    const f = fakeSpawn({ stdout: SETTLED_EQUALS, code: 0 });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: cardPayee,
+    });
+    expect(r.status).toBe('settled');
+    if (r.status !== 'settled') throw new Error('unreachable');
+    expect(r.payee).toBe(cardPayee);
+    expect(r.price).toBe('0.25');
+    expect(r.txHash).toBe(TX);
+
+    // The same lines with `:` still read, so a hand-run of the child is not a
+    // different outcome from the engine's own press.
+    const colon = fakeSpawn({
+      stdout: SETTLED_EQUALS.replace('payee=', 'payee: ').replace('amount=', 'amount: '),
+      code: 0,
+    });
+    const c = await new X402Payer(deps({ spawn: colon.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: cardPayee,
+    });
+    expect(c.status).toBe('settled');
+    if (c.status !== 'settled') throw new Error('unreachable');
+    expect(c.payee).toBe(cardPayee);
   });
 
   test('a settlement for more than the card named is unknown, not a receipt', async () => {

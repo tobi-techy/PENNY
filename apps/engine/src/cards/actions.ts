@@ -343,19 +343,25 @@ export class CardActions {
         // those two lines instead of stacking copies of them. The claim is handed
         // back after the write, so the button works again.
         const kept = row.lines.filter((l) => l.label !== 'Why' && l.label !== 'Paid');
-        const asked = await this.d.sender.update(
-          row.id,
-          {
-            lines: [
-              ...kept,
-              { label: 'Why', value: why.slice(0, 120) },
-              { label: 'Paid', value: 'nothing' },
-            ],
-          },
-          { subcaption: "couldn't check, nothing moved. press again" },
-        );
-        await this.d.cards.claimState(row.id, 'approving', 'ready');
-        return { card: asked ?? toCardDto(row) };
+        try {
+          const asked = await this.d.sender.update(
+            row.id,
+            {
+              lines: [
+                ...kept,
+                { label: 'Why', value: why.slice(0, 120) },
+                { label: 'Paid', value: 'nothing' },
+              ],
+            },
+            { subcaption: "couldn't check, nothing moved. press again" },
+          );
+          return { card: asked ?? toCardDto(row) };
+        } finally {
+          // The claim goes back whether or not the edit landed. A card left in
+          // `approving` after a check that never ran is a spinner nobody can
+          // press, and pressing again is the whole point of this branch.
+          await this.d.cards.claimState(row.id, 'approving', 'ready').catch(() => false);
+        }
       }
       // Nothing was claimed and nothing was spawned: the card keeps its record
       // of what was asked, and the person is told which badge was read and when.
@@ -395,23 +401,19 @@ export class CardActions {
       // "Unconfirmed" is not "failed": a payment that may have gone through must
       // not tell the person nothing moved, or they will pay twice.
       const unconfirmed = r.status === 'unknown';
-      const failed = await this.d.sender.update(
-        row.id,
-        {
-          state: 'failed',
-          title: unconfirmed ? "Couldn't confirm that payment" : "Couldn't pay that agent",
-          lines: [
-            { label: 'Why', value: why },
-            {
-              label: 'Paid',
-              value: unconfirmed ? 'unknown, check before paying again' : 'nothing',
-            },
-          ],
-          buttons: [],
-        },
-        { subcaption: why },
-      );
-      return { card: failed ?? toCardDto(row) };
+      const patch: Parameters<CardsRepo['update']>[1] = {
+        state: 'failed',
+        title: unconfirmed ? "Couldn't confirm that payment" : "Couldn't pay that agent",
+        lines: [
+          { label: 'Why', value: why },
+          {
+            label: 'Paid',
+            value: unconfirmed ? 'unknown, check before paying again' : 'nothing',
+          },
+        ],
+        buttons: [],
+      };
+      return { card: await this.settleWrite(row, patch, why) };
     }
     const receipt = safeUrl(r.explorerUrl);
     const lines: CardLine[] = [
@@ -423,20 +425,44 @@ export class CardActions {
     const buttons: CardButton[] = receipt
       ? [{ id: 'receipt', label: 'Open receipt', action: 'open', value: receipt }]
       : [];
-    const card = await this.d.sender.update(
-      row.id,
-      {
-        state: 'done',
-        type: 'done',
-        title: 'Paid the other agent',
-        amount: `${r.price} CCD`.slice(0, 40),
-        lines,
-        buttons,
-        ...(receipt ? { receiptUrl: receipt } : {}),
-      },
-      { subcaption: 'settled.' },
-    );
-    return { card: card ?? toCardDto(row) };
+    return {
+      card: await this.settleWrite(
+        row,
+        {
+          state: 'done',
+          type: 'done',
+          title: 'Paid the other agent',
+          amount: `${r.price} CCD`.slice(0, 40),
+          lines,
+          buttons,
+          ...(receipt ? { receiptUrl: receipt } : {}),
+        },
+        'settled.',
+      ),
+    };
+  }
+
+  /**
+   * The card reaches its final state even when delivery does not. Money has
+   * already moved by the time this is called, so a card left in `approving` is
+   * the worst outcome available: it reads as a spinner while the payment may be
+   * real. The stored card is written either way, and the transport error still
+   * surfaces to the caller.
+   */
+  private async settleWrite(
+    row: CardRow,
+    patch: Parameters<CardsRepo['update']>[1],
+    subcaption: string,
+  ): Promise<Card> {
+    try {
+      const card = await this.d.sender.update(row.id, patch, { subcaption });
+      return card ?? toCardDto(row);
+    } catch (e) {
+      await this.d.cards
+        .update(row.id, { ...patch, statusLine: subcaption.slice(0, 120) })
+        .catch(() => null);
+      throw e;
+    }
   }
 
   /** Edit a draft's text. No Face ID: nothing is sent until Send + Face ID. */
