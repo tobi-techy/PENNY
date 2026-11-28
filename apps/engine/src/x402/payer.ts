@@ -15,9 +15,22 @@ import { existsSync } from 'node:fs';
 import { atomicToCcd } from '../brain/x402.ts';
 import type { Logger } from '../lib/logger.ts';
 
+/**
+ * What happened to one payment. `unknown` is its own answer on purpose: a child
+ * that was killed, exited without a settlement line, or reported no settlement
+ * header may still have moved money, and a card that says "paid nothing" about a
+ * timed-out payment would be a lie the person could act on.
+ */
 export type PayOutcome =
-  | { ok: true; price: string; payee: string | null; txHash: string; explorerUrl: string | null }
-  | { ok: false; reason: string };
+  | {
+      status: 'settled';
+      price: string;
+      payee: string | null;
+      txHash: string;
+      explorerUrl: string | null;
+    }
+  | { status: 'refused'; reason: string }
+  | { status: 'unknown'; reason: string };
 
 /** What the approve press calls. Never exposed to the model. */
 export type PayAgent = (input: {
@@ -51,6 +64,10 @@ export type PayerDeps = {
   /** Payer account, when it is not the registry owner. */
   payerAccount?: string;
   network: string;
+  /** DRY_RUN as configured. Paying needs it off: a simulated build must not sign. */
+  dryRun: string;
+  /** X402_PAY as configured. Paying is opt-in, not implied by a ceiling being set. */
+  live: string;
   /** The engine's env, so the child inherits only what it needs. */
   env: Record<string, string | undefined>;
   log: Logger;
@@ -101,8 +118,9 @@ export function parsePayerJson(stdout: string): Record<string, unknown> | null {
   return null;
 }
 
-export type Settlement = {
-  settled: boolean;
+export type Reported = {
+  /** What the payer said about settlement, when it said anything at all. */
+  settled: 'yes' | 'no' | 'unknown';
   txHash: string | null;
   explorerUrl: string | null;
   price: string | null;
@@ -110,13 +128,68 @@ export type Settlement = {
   reason: string | null;
 };
 
+/** Strip the `[12:34:56] ` prefix `shared.mjs` puts on each log line. */
+function body(line: string): string {
+  return line.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '');
+}
+
+const NONE_URL = '(none)';
+
+/**
+ * Read the human lines the payer prints today:
+ *
+ *   settled: yes tx <hash>
+ *   explorer: https://…
+ *   reason: <facilitator reason>
+ *   no settlement header
+ *
+ * Returns null when the child printed none of them, which is the signal that the
+ * run said nothing about money either way.
+ */
+export function settlementOfText(stdout: string): Reported | null {
+  const lines = stdout
+    .split('\n')
+    .map((l) => body(l.trim()))
+    .filter(Boolean);
+  let settled: 'yes' | 'no' | 'unknown' | null = null;
+  let txHash: string | null = null;
+  let explorerUrl: string | null = null;
+  let reason: string | null = null;
+
+  for (const line of lines) {
+    const s = /^settled:\s*(yes|no)\b(?:\s*tx\s+(\S+))?/i.exec(line);
+    if (s) {
+      settled = s[1]?.toLowerCase() === 'yes' ? 'yes' : 'no';
+      if (s[2] && s[2] !== NONE_URL) txHash = s[2];
+      continue;
+    }
+    if (/^no settlement header/i.test(line)) {
+      settled = settled ?? 'unknown';
+      continue;
+    }
+    const e = /^explorer:\s*(\S+)/i.exec(line);
+    if (e?.[1] && e[1] !== NONE_URL) {
+      explorerUrl = e[1];
+      continue;
+    }
+    const r = /^reason:\s*(.+)$/i.exec(line);
+    if (r?.[1]) reason = r[1].trim();
+  }
+
+  if (!settled) return null;
+  return { settled, txHash, explorerUrl, price: null, payee: null, reason };
+}
+
 /** Read the payer's report, tolerating the field names it might use. */
-export function settlementOf(json: Record<string, unknown>): Settlement {
+export function settlementOf(json: Record<string, unknown>): Reported {
   const amount = pickString(json, ['amountAtomic', 'price', 'amount', 'amount_atomic']);
   const price = amount && /^\d+$/.test(amount) ? atomicToCcd(amount) : amount;
+  const txHash = pickString(json, ['transaction', 'transactionHash', 'txHash', 'tx', 'hash']);
+  const yes = json.settled === true || json.success === true;
+  const no = json.settled === false || json.success === false || json.errorReason !== undefined;
   return {
-    settled: json.settled === true || json.success === true,
-    txHash: pickString(json, ['transaction', 'transactionHash', 'txHash', 'tx', 'hash']),
+    settled: txHash || yes ? 'yes' : no ? 'no' : 'unknown',
+    txHash,
     explorerUrl: pickString(json, ['explorerUrl', 'explorer', 'explorer_url', 'receiptUrl']),
     price,
     payee: pickString(json, ['payee', 'payTo', 'pay_to']),
@@ -131,8 +204,24 @@ export function settlementOf(json: Record<string, unknown>): Settlement {
 export class X402Payer {
   constructor(private readonly d: PayerDeps) {}
 
+  /**
+   * The sentence to show when this build is not allowed to spend at all, or null
+   * when it is. Signing a real transfer is a property of the build, not of a
+   * single press, so it is checked before anything else.
+   */
+  readonlyRefusal(): string | null {
+    if (this.d.live !== '1') return 'paying another agent needs X402_PAY=1 on this build';
+    if (this.d.dryRun !== '0') return 'paying another agent needs DRY_RUN=0 on this build';
+    if (this.d.network !== 'testnet') {
+      return 'paying another agent runs on testnet only, and this build is on mainnet';
+    }
+    return null;
+  }
+
   /** The one sentence to show when this payer cannot run, or null when it can. */
   missing(): string | null {
+    const refusal = this.readonlyRefusal();
+    if (refusal) return refusal;
     if (!this.d.seedPath) return 'paying another agent needs X402_PAYER_SEED_PATH set';
     if (!existsSync(this.d.seedPath)) {
       return 'paying another agent needs a seed file at X402_PAYER_SEED_PATH, which is not there';
@@ -148,23 +237,28 @@ export class X402Payer {
 
   async pay(input: { url: string; amountAtomic: string }): Promise<PayOutcome> {
     const missing = this.missing();
-    if (missing) return { ok: false, reason: missing };
+    if (missing) return { status: 'refused', reason: missing };
 
     if (!/^https?:\/\//.test(input.url)) {
-      return { ok: false, reason: 'that is not a web address i can pay' };
+      return { status: 'refused', reason: 'that is not a web address i can pay' };
     }
     const ceiling = BigInt(this.d.maxAtomic);
-    if (/^\d+$/.test(input.amountAtomic) && BigInt(input.amountAtomic) > ceiling) {
+    const approved = /^\d+$/.test(input.amountAtomic) ? BigInt(input.amountAtomic) : null;
+    if (approved !== null && approved > ceiling) {
       return {
-        ok: false,
+        status: 'refused',
         reason: `that costs ${atomicToCcd(input.amountAtomic)} CCD, over the ${atomicToCcd(ceiling.toString())} CCD ceiling`,
       };
     }
+    // The child's own spend control is the amount the person saw on the card, not
+    // the global ceiling: the card is the authorisation, so a price that changes
+    // between quote and pay cannot cost more than the approve press agreed to.
+    const cap = approved !== null && approved > 0n ? input.amountAtomic : this.d.maxAtomic;
 
     const childEnv: Record<string, string> = {
       PENNY_CONCORDIUM_SEED: this.d.seedPath ?? '',
       PENNY_X402_NETWORK: this.d.network,
-      PENNY_X402_MAX_PER_PAYMENT: this.d.maxAtomic,
+      PENNY_X402_MAX_PER_PAYMENT: cap,
       PENNY_X402_PAYER_CREDENTIAL: this.d.credential,
     };
     if (this.d.payerAccount) childEnv.PENNY_X402_PAYER = this.d.payerAccount;
@@ -176,75 +270,105 @@ export class X402Payer {
     const spawnFn = this.d.spawn ?? (spawn as unknown as SpawnFn);
     const timeoutMs = this.d.timeoutMs ?? TIMEOUT_MS;
 
-    const run = await new Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }>(
-      (resolve, reject) => {
-        let stdout = '';
-        let stderr = '';
-        let timedOut = false;
-        let child: Spawned;
+    const run = await new Promise<{
+      code: number | null;
+      stdout: string;
+      stderr: string;
+      timedOut: boolean;
+    }>((resolve, reject) => {
+      let stdout = '';
+      let stderr = '';
+      let timedOut = false;
+      let child: Spawned;
+      try {
+        child = spawnFn(this.d.nodeBin ?? 'node', [this.d.scriptPath, input.url, '--json'], {
+          env: childEnv,
+          ...(this.d.cwd ? { cwd: this.d.cwd } : {}),
+        });
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      const timer = setTimeout(() => {
+        timedOut = true;
         try {
-          child = spawnFn(this.d.nodeBin ?? 'node', [this.d.scriptPath, input.url, '--json'], {
-            env: childEnv,
-            ...(this.d.cwd ? { cwd: this.d.cwd } : {}),
-          });
-        } catch (e) {
-          reject(e);
-          return;
+          child.kill('SIGKILL');
+        } catch {
+          // already gone
         }
-        const timer = setTimeout(() => {
-          timedOut = true;
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // already gone
-          }
-        }, timeoutMs);
-        child.stdout?.on('data', (chunk) => {
-          if (stdout.length < OUTPUT_CAP) stdout += String(chunk);
-        });
-        child.stderr?.on('data', (chunk) => {
-          if (stderr.length < OUTPUT_CAP) stderr += String(chunk);
-        });
-        child.on('error', (e: unknown) => {
-          clearTimeout(timer);
-          reject(e instanceof Error ? e : new Error('payer failed to start'));
-        });
-        child.on('close', ((code: number | null) => {
-          clearTimeout(timer);
-          resolve({ code, stdout, stderr, timedOut });
-        }) as never);
-      },
-    ).catch((e: unknown) => {
+      }, timeoutMs);
+      child.stdout?.on('data', (chunk) => {
+        if (stdout.length < OUTPUT_CAP) stdout += String(chunk);
+      });
+      child.stderr?.on('data', (chunk) => {
+        if (stderr.length < OUTPUT_CAP) stderr += String(chunk);
+      });
+      child.on('error', (e: unknown) => {
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error('payer failed to start'));
+      });
+      child.on('close', ((code: number | null) => {
+        clearTimeout(timer);
+        resolve({ code, stdout, stderr, timedOut });
+      }) as never);
+    }).catch((e: unknown) => {
       this.d.log.warn({ err: (e as Error).name }, 'x402 payer failed to start');
       return null;
     });
 
-    if (!run) return { ok: false, reason: "the payer wouldn't start" };
+    if (!run) return { status: 'refused', reason: "the payer wouldn't start" };
+
+    const tailText = tail(run.stderr) || tail(run.stdout);
     if (run.timedOut) {
+      // The child may have signed before it was killed. Nothing here can tell.
       this.d.log.warn({ seconds: timeoutMs / 1000 }, 'x402 payer timed out');
-      return { ok: false, reason: 'the payer took too long and was stopped' };
-    }
-
-    const json = parsePayerJson(run.stdout);
-    const report = json ? settlementOf(json) : null;
-    const detail = report?.reason ?? (tail(run.stderr) || tail(run.stdout));
-
-    if (!report?.settled) {
-      this.d.log.info({ code: run.code, settled: false }, 'x402 payment did not settle');
       return {
-        ok: false,
-        reason: report?.reason ?? (detail || `the payer stopped (exit ${run.code ?? 'unknown'})`),
+        status: 'unknown',
+        reason: 'the payer took too long and was stopped before it reported back',
       };
     }
+
+    // The human lines first: they are what the payer prints today. The JSON line
+    // is the contract it is growing into, so it is the fallback rather than the
+    // requirement. Either way the reason, when one exists, comes from the payer
+    // and not from the last line of noise.
+    const json = parsePayerJson(run.stdout);
+    const fromJson = json ? settlementOf(json) : null;
+    const text = settlementOfText(run.stdout);
+    const report = text ?? fromJson;
+    const detail = report?.reason ?? fromJson?.reason ?? tailText;
+
+    if (!report) {
+      this.d.log.info({ code: run.code, settled: 'none' }, 'x402 payer reported nothing');
+      return {
+        status: 'unknown',
+        reason: detail || `the payer stopped without a settlement (exit ${run.code ?? 'unknown'})`,
+      };
+    }
+
+    if (report.settled === 'no') {
+      this.d.log.info({ code: run.code }, 'x402 payment was refused');
+      return {
+        status: 'refused',
+        reason:
+          report.reason ?? (detail || `the payer was refused (exit ${run.code ?? 'unknown'})`),
+      };
+    }
+
     if (!report.txHash) {
-      // Never report a settlement we cannot point at.
-      this.d.log.warn({ code: run.code }, 'x402 payer said settled but gave no tx');
-      return { ok: false, reason: 'the payer said it settled but named no receipt' };
+      // "settled: yes" with no hash, or no settlement header at all: never green.
+      this.d.log.warn({ code: run.code, settled: report.settled }, 'x402 payer gave no receipt');
+      const said =
+        report.settled === 'yes'
+          ? 'the payer said it settled but named no receipt'
+          : 'the payer reported no settlement and no refusal';
+      const why = report.reason ?? fromJson?.reason;
+      return { status: 'unknown', reason: why ? `${said}: ${why}` : said };
     }
 
     this.d.log.info({ txLength: report.txHash.length }, 'x402 settled');
     return {
-      ok: true,
+      status: 'settled',
       price: report.price ?? atomicToCcd(input.amountAtomic),
       payee: report.payee,
       txHash: report.txHash,

@@ -101,7 +101,7 @@ let u: Awaited<ReturnType<typeof enrolledUser>>;
 let chatCalls: () => number;
 /** What the payer would answer on the next press. */
 let payResult: PayOutcome = {
-  ok: true,
+  status: 'settled',
   price: '0.25',
   payee: OWNER,
   txHash: TX,
@@ -238,6 +238,15 @@ describe('reading the question before the model sees it', () => {
     expect(trustAsk('what is my balance?')).toBeNull();
     expect(trustAsk('how much rent do i owe?')).toBeNull();
     expect(trustAsk('is my inbox real')).toBeNull();
+    // Naming Penny or the Mail agent is not itself a trust question: these are
+    // ordinary asks about the person's own things and belong to the model.
+    expect(trustAsk('penny, show my balance')).toBeNull();
+    expect(trustAsk('check my mail')).toBeNull();
+    expect(trustAsk('penny can you check my mail please')).toBeNull();
+    expect(trustAsk('penny, what did i spend this week?')).toBeNull();
+    // With trust vocabulary it is a badge check again.
+    expect(trustAsk('is mail legit?')).toEqual({ kind: 'badge', subject: 'mail' });
+    expect(trustAsk('verify penny')).toEqual({ kind: 'badge', subject: 'penny' });
   });
 });
 
@@ -373,7 +382,7 @@ describe('the quote card: the press is what pays', () => {
   test('one press pays once and the card carries the receipt the payer gave', async () => {
     paid = [];
     payResult = {
-      ok: true,
+      status: 'settled',
       price: '0.25',
       payee: OWNER,
       txHash: TX,
@@ -407,7 +416,7 @@ describe('the quote card: the press is what pays', () => {
 
   test('a payment the facilitator refuses leaves the card failed with its reason', async () => {
     paid = [];
-    payResult = { ok: false, reason: 'insufficient funds in payer account' };
+    payResult = { status: 'refused', reason: 'insufficient funds in payer account' };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
 
@@ -425,6 +434,30 @@ describe('the quote card: the press is what pays', () => {
     expect(row.receiptUrl).toBeNull();
     expect(row.buttons).toEqual([]);
     expect(row.statusLine).toBe('insufficient funds in payer account');
+  });
+
+  test('a payment nobody can confirm says so instead of "paid nothing"', async () => {
+    paid = [];
+    payResult = {
+      status: 'unknown',
+      reason: 'the payer took too long and was stopped before it reported back',
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+
+    const res = await press(token, 'pay_agent');
+    expect(res.status).toBe(200);
+
+    const row = await cardOf(token);
+    expect(row.state).toBe('failed');
+    expect(copyOf(row)).toContain("Couldn't confirm that payment");
+    expect(row.lines).toContainEqual({
+      label: 'Paid',
+      value: 'unknown, check before paying again',
+    });
+    // No green check, no receipt, and nothing on the card claims money moved.
+    expect(row.receiptUrl).toBeNull();
+    expect(row.type).not.toBe('done');
   });
 
   test('a quote with no receipt on it cannot be pressed into a payment', async () => {

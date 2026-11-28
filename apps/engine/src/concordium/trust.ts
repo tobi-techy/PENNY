@@ -124,7 +124,8 @@ export class TrustSurface {
         : {}),
     });
 
-    if (!check) return `i can't check badges on this engine right now: badge checking is not set up.`;
+    if (!check)
+      return `i can't check badges on this engine right now: badge checking is not set up.`;
     switch (check.verdict) {
       case 'verified':
         return `${name.toLowerCase()}'s badge checks out on chain. it's ${agent.badge}.`;
@@ -145,14 +146,17 @@ export class TrustSurface {
     registry: RegistryConfig | null,
   ): Promise<string> {
     const check = await this.check(code);
-    if (!check) return "i can't check badges on this engine right now: badge checking is not set up.";
+    if (!check)
+      return "i can't check badges on this engine right now: badge checking is not set up.";
     const lines: CardLine[] = [
       { label: 'Badge', value: code },
       { label: 'Status', value: STATUS[check.verdict] },
       ...(check.record?.ownerAccount
         ? [{ label: 'Owner', value: check.record.ownerAccount } satisfies CardLine]
         : []),
-      ...(registry ? [{ label: 'Network', value: `concordium ${registry.network}` } satisfies CardLine] : []),
+      ...(registry
+        ? [{ label: 'Network', value: `concordium ${registry.network}` } satisfies CardLine]
+        : []),
     ];
     await this.d.sender.send({
       userId,
@@ -186,7 +190,8 @@ export class TrustSurface {
     registry: RegistryConfig | null,
   ): Promise<string> {
     const client = this.d.concordium;
-    if (!client) return "i can't check badges on this engine right now: badge checking is not set up.";
+    if (!client)
+      return "i can't check badges on this engine right now: badge checking is not set up.";
     let r: Awaited<ReturnType<ConcordiumClient['verifyOwner']>>;
     try {
       r = await client.verifyOwner(account);
@@ -198,7 +203,9 @@ export class TrustSurface {
     const lines: CardLine[] = [
       { label: 'Account', value: account },
       { label: 'Badges', value: total === 0 ? 'none found' : `${r.validCount} of ${total} valid` },
-      ...(registry ? [{ label: 'Network', value: `concordium ${registry.network}` } satisfies CardLine] : []),
+      ...(registry
+        ? [{ label: 'Network', value: `concordium ${registry.network}` } satisfies CardLine]
+        : []),
     ];
     await this.d.sender.send({
       userId,
@@ -212,7 +219,8 @@ export class TrustSurface {
       state: 'done',
       ...(r.verdict === 'verified' ? {} : { subcaption: STATUS[r.verdict] }),
     });
-    if (r.verdict === 'unavailable') return "i couldn't reach the registry just now, so that account is unconfirmed.";
+    if (r.verdict === 'unavailable')
+      return "i couldn't reach the registry just now, so that account is unconfirmed.";
     if (total === 0) return "that account doesn't own any badges in the registry.";
     return `${r.validCount} of ${total} badges under that account are valid on chain.`;
   }
@@ -246,7 +254,9 @@ export class TrustSurface {
       { label: 'Price', value: price },
       { label: 'Pay to', value: q.payTo },
       { label: 'Network', value: q.network },
-      ...(q.description ? [{ label: 'What you get', value: q.description.slice(0, 120) } satisfies CardLine] : []),
+      ...(q.description
+        ? [{ label: 'What you get', value: q.description.slice(0, 120) } satisfies CardLine]
+        : []),
     ];
     const buttons: CardButton[] = [
       {
@@ -269,7 +279,12 @@ export class TrustSurface {
       state: 'ready',
       payload: {
         x402Url: x.serviceUrl,
-        x402Quote: { amountAtomic: q.amountAtomic, asset: q.asset, payTo: q.payTo, network: q.network },
+        x402Quote: {
+          amountAtomic: q.amountAtomic,
+          asset: q.asset,
+          payTo: q.payTo,
+          network: q.network,
+        },
       },
     });
     return `${label} wants ${price}. tap approve on the card and it pays from the testnet account.`;

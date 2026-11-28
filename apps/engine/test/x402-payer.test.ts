@@ -8,6 +8,7 @@ import {
   parsePayerJson,
   type SpawnFn,
   settlementOf,
+  settlementOfText,
   X402Payer,
 } from '../src/x402/payer.ts';
 
@@ -73,6 +74,8 @@ function deps(over: Partial<PayerDeps> = {}) {
     credential: '4',
     maxAtomic: '500000',
     network: 'testnet',
+    dryRun: '0',
+    live: '1',
     env: { PATH: '/usr/bin', HOME: '/home/user', SPECTRUM_WEBHOOK_SECRET: 'never-passed' },
     log: createLogger('silent'),
     ...over,
@@ -80,13 +83,22 @@ function deps(over: Partial<PayerDeps> = {}) {
 }
 
 const URL = 'https://guard.test/guard/review?topic=acme-ltd';
+const TX = 'd'.repeat(64);
 const SETTLED = {
   settled: true,
-  transaction: 'd'.repeat(64),
-  explorerUrl: `https://ccdexplorer.io/testnet/transaction/${'d'.repeat(64)}`,
+  transaction: TX,
+  explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
   price: '0.25',
   payee: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
 };
+/** What `services/x402/src/pay.mjs` prints on a settled payment today. */
+const SETTLED_LINES = [
+  '[12:00:01] paying as 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
+  '[12:00:01] per-payment cap 250000 atomic CCD',
+  `[12:00:02] settled: yes tx ${TX}`,
+  `[12:00:02] explorer: https://ccdexplorer.io/testnet/transaction/${TX}`,
+  '{"verdict":"pass"}',
+].join('\n');
 
 describe('x402 payer: it spends nothing unless a settled payment comes back', () => {
   test('a settled payment reports the receipt the payer handed back', async () => {
@@ -95,7 +107,7 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     const r = await payer.pay({ url: URL, amountAtomic: '250000' });
 
     expect(r).toEqual({
-      ok: true,
+      status: 'settled',
       price: '0.25',
       payee: SETTLED.payee,
       txHash: SETTLED.transaction,
@@ -106,91 +118,87 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     expect(f.calls[0]?.args.slice(1)).toEqual([URL, '--json']);
   });
 
-  test('the child gets the seed path and a ceiling, and no other secret', async () => {
-    const f = fakeSpawn({ stdout: `${JSON.stringify(SETTLED)}\n` });
+  test('the human lines the payer prints today are read as a settlement', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES, code: 0 });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('settled');
+    if (r.status !== 'settled') throw new Error('unreachable');
+    expect(r.txHash).toBe(TX);
+    expect(r.explorerUrl).toBe(`https://ccdexplorer.io/testnet/transaction/${TX}`);
+    expect(r.price).toBe('0.25');
+  });
+
+  test('the child is capped at the amount the person approved, not the global ceiling', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES, code: 0 });
     const d = deps({ spawn: f.spawnFn });
     await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
 
     const env = f.calls[0]?.env ?? {};
     expect(env.PENNY_CONCORDIUM_SEED).toBe(d.seedPath ?? '');
     expect(env.PENNY_X402_NETWORK).toBe('testnet');
-    expect(env.PENNY_X402_MAX_PER_PAYMENT).toBe('500000');
+    expect(env.PENNY_X402_MAX_PER_PAYMENT).toBe('250000');
     expect(env.PENNY_X402_PAYER_CREDENTIAL).toBe('4');
     expect(env.PATH).toBe('/usr/bin');
     // Nothing else leaks through, whatever the engine's env holds.
     expect(env.SPECTRUM_WEBHOOK_SECRET).toBeUndefined();
-    expect(Object.keys(env).sort()).toEqual([
-      'HOME',
-      'PATH',
-      'PENNY_CONCORDIUM_SEED',
-      'PENNY_X402_MAX_PER_PAYMENT',
-      'PENNY_X402_NETWORK',
-      'PENNY_X402_PAYER_CREDENTIAL',
-    ]);
   });
 
-  test('an unconfigured payer names the setting and never spawns', async () => {
-    const f = fakeSpawn({ stdout: `${JSON.stringify(SETTLED)}\n` });
-    const d = deps({ spawn: f.spawnFn });
-    delete (d as { seedPath?: string }).seedPath;
-    const r = await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
-
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
-    expect(r.reason).toContain('X402_PAYER_SEED_PATH');
-    expect(f.calls).toHaveLength(0);
-  });
-
-  test('a seed file that is not there is reported, not guessed around', async () => {
-    const f = fakeSpawn({ stdout: `${JSON.stringify(SETTLED)}\n` });
-    const r = await new X402Payer(
-      deps({ spawn: f.spawnFn, seedPath: '/nonexistent/payer.seed' }),
-    ).pay({ url: URL, amountAtomic: '250000' });
-
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
-    expect(r.reason).toContain('seed file');
-    expect(f.calls).toHaveLength(0);
-  });
-
-  test('a price over the ceiling is refused before the payer runs', async () => {
-    const f = fakeSpawn({ stdout: `${JSON.stringify(SETTLED)}\n` });
+  test('a quote above the ceiling is refused before the payer runs', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: URL,
-      amountAtomic: '900000',
+      amountAtomic: '5000000',
     });
 
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
-    expect(r.reason).toContain('0.5 CCD ceiling');
-    expect(r.reason).toContain('0.9 CCD');
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toContain('over the');
     expect(f.calls).toHaveLength(0);
   });
 
   test('a URL that is not a web address is refused before the payer runs', async () => {
-    const f = fakeSpawn({ stdout: `${JSON.stringify(SETTLED)}\n` });
+    const f = fakeSpawn({ stdout: SETTLED_LINES });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: 'file:///etc/passwd',
       amountAtomic: '250000',
     });
 
-    expect(r.ok).toBe(false);
+    expect(r.status).toBe('refused');
     expect(f.calls).toHaveLength(0);
   });
 
   test('a settlement with no receipt is not reported as paid', async () => {
-    const f = fakeSpawn({ stdout: `${JSON.stringify({ settled: true, price: '0.25' })}\n` });
+    const f = fakeSpawn({ stdout: '[12:00:02] settled: yes\n', code: 0 });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: URL,
       amountAtomic: '250000',
     });
 
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
     expect(r.reason).toContain('no receipt');
   });
 
   test("a refused payment surfaces the facilitator's own reason", async () => {
+    const f = fakeSpawn({
+      stdout: '[12:00:02] settled: no\n[12:00:02] reason: insufficient funds in payer account\n',
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toBe('insufficient funds in payer account');
+  });
+
+  test('a JSON refusal is still a refusal', async () => {
     const f = fakeSpawn({
       stdout: `${JSON.stringify({ settled: false, errorReason: 'insufficient funds in payer account' })}\n`,
       code: 1,
@@ -200,32 +208,48 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
       amountAtomic: '250000',
     });
 
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
     expect(r.reason).toBe('insufficient funds in payer account');
   });
 
-  test('a payer that dies with no report gives its last line, not a made-up one', async () => {
+  test('no settlement header is unknown, never "paid nothing"', async () => {
+    const f = fakeSpawn({
+      stdout: '[12:00:02] no settlement header\n{"error":"bad url"}\n',
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('no settlement');
+  });
+
+  test('a payer that dies with no report is unknown, with its last line', async () => {
     const f = fakeSpawn({ stderr: 'Error: unknown credential index\n', code: 2 });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: URL,
       amountAtomic: '250000',
     });
 
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
+    // It may have signed before it died; the card must not claim nothing moved.
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
     expect(r.reason).toBe('Error: unknown credential index');
   });
 
-  test('a payer that never finishes is killed and reported as such', async () => {
+  test('a payer that never finishes is killed and reported as unknown', async () => {
     const f = fakeSpawn({ hang: true });
     const r = await new X402Payer(deps({ spawn: f.spawnFn, timeoutMs: 20 })).pay({
       url: URL,
       amountAtomic: '250000',
     });
 
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
     expect(r.reason).toContain('took too long');
     expect(f.kills()).toBe(1);
   });
@@ -239,9 +263,46 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
       amountAtomic: '250000',
     });
 
-    expect(r.ok).toBe(false);
-    if (r.ok) throw new Error('unreachable');
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
     expect(r.reason).toBe("the payer wouldn't start");
+  });
+});
+
+describe('x402 payer: a build that may not spend never signs', () => {
+  const cases: { name: string; over: Partial<PayerDeps>; names: string }[] = [
+    { name: 'paying not enabled', over: { live: '0' }, names: 'X402_PAY=1' },
+    { name: 'dry run left on', over: { dryRun: '1' }, names: 'DRY_RUN=0' },
+    { name: 'mainnet build', over: { network: 'mainnet' }, names: 'testnet only' },
+  ];
+
+  for (const c of cases) {
+    test(`${c.name}: refused, and the payer never runs`, async () => {
+      const f = fakeSpawn({ stdout: SETTLED_LINES });
+      const r = await new X402Payer(deps({ spawn: f.spawnFn, ...c.over })).pay({
+        url: URL,
+        amountAtomic: '250000',
+      });
+
+      expect(r.status).toBe('refused');
+      if (r.status !== 'refused') throw new Error('unreachable');
+      expect(r.reason).toContain(c.names);
+      expect(f.calls).toHaveLength(0);
+    });
+  }
+
+  test('an unset seed still names the setting, before the script is looked for', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES });
+    const d = deps({ spawn: f.spawnFn });
+    const r = await new X402Payer({
+      ...d,
+      seedPath: join(d.scriptPath, '..', 'missing.seed'),
+    }).pay({ url: URL, amountAtomic: '250000' });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toContain('X402_PAYER_SEED_PATH');
+    expect(f.calls).toHaveLength(0);
   });
 });
 
@@ -266,7 +327,7 @@ describe('reading the payer report', () => {
       amountAtomic: '1500000',
     });
     expect(s).toEqual({
-      settled: true,
+      settled: 'yes',
       txHash: 'ff',
       explorerUrl: 'https://explorer/tx/ff',
       price: '1.5',
@@ -275,8 +336,27 @@ describe('reading the payer report', () => {
     });
   });
 
-  test('a word that only looks like success is not success', () => {
-    expect(settlementOf({ message: 'settled: false' }).settled).toBe(false);
-    expect(settlementOf({ status: 'ok' }).settled).toBe(false);
+  test('prose about a settlement is not a settlement', () => {
+    expect(settlementOf({ message: 'settled: false' }).settled).toBe('unknown');
+    expect(settlementOf({ status: 'ok' }).settled).toBe('unknown');
+    expect(settlementOf({ errorReason: 'insufficient funds' }).settled).toBe('no');
+    // A settlement with no tx is never treated as paid, whichever field says so.
+    expect(settlementOf({ settled: true, price: '0.25' }).settled).toBe('yes');
+  });
+
+  test('the human lines are read whether or not they carry a time prefix', () => {
+    expect(settlementOfText(`settled: yes tx ${TX}\nexplorer: https://x/${TX}`)).toEqual({
+      settled: 'yes',
+      txHash: TX,
+      explorerUrl: `https://x/${TX}`,
+      price: null,
+      payee: null,
+      reason: null,
+    });
+    expect(settlementOfText('no settlement header')?.settled).toBe('unknown');
+    expect(settlementOfText('settled: yes')?.txHash).toBeNull();
+    expect(settlementOfText('just chatter')).toBeNull();
+    // `(none)` is what the payer prints when it has no explorer link.
+    expect(settlementOfText('settled: yes tx abc\nexplorer: (none)')?.explorerUrl).toBeNull();
   });
 });

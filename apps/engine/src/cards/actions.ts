@@ -245,7 +245,8 @@ export class CardActions {
     payload: Record<string, unknown>,
   ): Promise<PressResult> {
     const payAgent = this.d.payAgent;
-    if (!payAgent) throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
+    if (!payAgent)
+      throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
     const quote = (payload.x402Quote ?? {}) as Record<string, unknown>;
     const amountAtomic = typeof quote.amountAtomic === 'string' ? quote.amountAtomic : '';
     if (!amountAtomic) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
@@ -254,19 +255,26 @@ export class CardActions {
       throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
     }
     const r = await payAgent({ userId: row.userId, url, amountAtomic });
-    if (!r.ok) {
+    if (r.status !== 'settled') {
+      const why = r.reason.slice(0, 120);
+      // "Unconfirmed" is not "failed": a payment that may have gone through must
+      // not tell the person nothing moved, or they will pay twice.
+      const unconfirmed = r.status === 'unknown';
       const failed = await this.d.sender.update(
         row.id,
         {
           state: 'failed',
-          title: "Couldn't pay that agent",
+          title: unconfirmed ? "Couldn't confirm that payment" : "Couldn't pay that agent",
           lines: [
-            { label: 'Why', value: r.reason.slice(0, 120) },
-            { label: 'Paid', value: 'nothing' },
+            { label: 'Why', value: why },
+            {
+              label: 'Paid',
+              value: unconfirmed ? 'unknown, check before paying again' : 'nothing',
+            },
           ],
           buttons: [],
         },
-        { subcaption: r.reason.slice(0, 120) },
+        { subcaption: why },
       );
       return { card: failed ?? toCardDto(row) };
     }

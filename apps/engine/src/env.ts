@@ -125,9 +125,11 @@ const BaseEnv = z.object({
   X402_QUOTE: z.enum(['on', 'off']).default('off'),
   X402_SERVICE_URL: z.url().default('http://localhost:4020/guard/review'),
   /**
-   * Paying a peer agent's price from the approve press. Paying stays off until a
-   * seed file is named: an unset pair fails closed with a sentence, never a stub.
+   * Paying a peer agent's price from the approve press. Three switches all have to
+   * agree before a press can sign: this one, DRY_RUN=0, and CONCORDIUM_NETWORK=testnet.
+   * Anything else fails closed with one sentence naming the setting, never a stub.
    */
+  X402_PAY: flag.default('0'),
   X402_PAYER_SEED_PATH: optionalStr,
   /** Credential index on the payer account. */
   X402_PAYER_CREDENTIAL: z.string().regex(/^\d+$/, 'must be a credential index').default('0'),

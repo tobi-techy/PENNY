@@ -182,8 +182,9 @@ const x402 =
     : undefined;
 
 // Paying happens in Node (`services/x402`), spawned only by the approve press on
-// a quote card. A missing seed or script reaches the person as one sentence, and
-// nothing is spent.
+// a quote card. The payer is built in every mode and refuses to run unless this
+// build may spend at all: X402_PAY=1, DRY_RUN=0 and a testnet network. A missing
+// setting reaches the person as one sentence, and nothing is spent.
 const repoRoot = join(import.meta.dir, '..', '..', '..');
 const inRepo = (p: string): string => (isAbsolute(p) ? p : join(repoRoot, p));
 const x402MaxAtomic = ccdToAtomic(env.X402_MAX_CCD);
@@ -194,6 +195,8 @@ const payer = new X402Payer({
   maxAtomic: x402MaxAtomic ?? '0',
   ...(env.X402_PAYER_ACCOUNT ? { payerAccount: env.X402_PAYER_ACCOUNT } : {}),
   network: env.CONCORDIUM_NETWORK,
+  dryRun: env.DRY_RUN,
+  live: env.X402_PAY,
   env: process.env,
   cwd: repoRoot,
   log,

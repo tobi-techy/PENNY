@@ -101,6 +101,8 @@ export type CrewDeps = {
   followup?: FollowUpOps;
   market: MarketPort;
   concordium?: ConcordiumClient;
+  /** x402 price checks on a peer agent's paid service; absent when X402_QUOTE is off. */
+  x402?: ToolContext['x402'];
   botOps: BotOps;
   everyday?: ToolContext['everyday'];
   tracer: Tracer;
@@ -347,6 +349,7 @@ export class Crew {
       mood: this.d.mood,
       market: this.d.market,
       ...(this.d.concordium ? { concordium: this.d.concordium } : {}),
+      ...(this.d.x402 ? { x402: this.d.x402 } : {}),
       botOps: this.d.botOps,
       ...(this.d.followup ? { followup: this.d.followup } : {}),
       ...(this.d.everyday ? { everyday: this.d.everyday } : {}),

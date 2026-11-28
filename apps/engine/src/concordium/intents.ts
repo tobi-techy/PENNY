@@ -23,15 +23,18 @@ export function isAccountAddress(s: string): boolean {
 
 /** Words that mean the question is about the user's own money or mail, not a badge. */
 const OWN_MONEY =
-  /\b(balance|balances|email|emails|inbox|password|passcode|bill|bills|rent|invoice|invoices|statement|salary|paycheck|transactions?)\b/;
+  /\b(balance|balances|email|emails|inbox|password|passcode|bill|bills|rent|invoice|invoices|statement|salary|paycheck|transactions?)\b|\bmy (mail|messages?|inbox)\b/;
 /** On top of that, anything that makes "how much" a question about their own money. */
 const OWN_PRICE =
   /\b(balance|balances|email|emails|inbox|password|passcode|bill|bills|rent|invoices?|statement|salary|paycheck|transactions?|owe|owed|debt|due|credit card)\b/;
 
-const ASKING =
-  /\b(check|verify|validate|confirm|show|look ?up|prove|proof|is|are|was|does|do|did)\b/;
 const BADGE_NOUN = /\b(badge|badges|passport|registry|agent card|on-?chain|concordium)\b/;
-const LEGIT = /\b(legit|legitimate|real|genuine|trustworthy|trusted|verified|scam|fake)\b/;
+/** Vocabulary that only makes sense as a question about trust. */
+const LEGIT =
+  /\b(legit|legitimate|real|genuine|trustworthy|trusted|verified|scam|fake|reputation)\b/;
+/** "verify guard" is a badge check; "check my mail" is not. */
+const VERIFY = /\b(verify|validate|confirm)\b/;
+const WHO = /\b(who'?s|who is|who runs|who owns|which agent)\b/;
 const PRICE = /\b(quote|quotes|price|cost|costs|charge|charges|fee|x402)\b/;
 
 function crewName(text: string): CrewSlug | null {
@@ -54,7 +57,10 @@ export function trustAsk(raw: string): TrustAsk | null {
 
   // A badge id and an account address are both case sensitive, so read them off
   // the original text rather than the lowercased copy.
-  const tokens = raw.trim().split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const tokens = raw
+    .trim()
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean);
   const code = tokens.find((w) => BADGE_RE.test(w)) ?? tokens.find((w) => ACCOUNT_RE.test(w));
   if (code) return { kind: 'badge', subject: code };
 
@@ -69,9 +75,13 @@ export function trustAsk(raw: string): TrustAsk | null {
     return { kind: 'quote' };
   }
 
-  if (ASKING.test(text) && (named || /\bagents?\b/.test(text) || LEGIT.test(text))) {
-    const aboutTheirOwn = OWN_MONEY.test(text) && !named && !/\bagents?\b/.test(text);
-    if (!aboutTheirOwn) return { kind: 'badge', subject: named ?? 'penny' };
+  // What is left is an identity question, and it needs trust vocabulary on top of
+  // whoever it is about. "penny, show my balance" and "check my mail" are ordinary
+  // asks about the person's own things and belong to the model, not to a badge.
+  const aboutAgent = Boolean(named) || /\bagents?\b/.test(text);
+  const trustQuestion = LEGIT.test(text) || VERIFY.test(text) || WHO.test(text);
+  if (aboutAgent && trustQuestion && !OWN_MONEY.test(text)) {
+    return { kind: 'badge', subject: named ?? 'penny' };
   }
   return null;
 }
