@@ -23,7 +23,7 @@ Inside the conversation, Penny gained two read-only tools: `verify_agent` checks
 Judge it in three commands:
 
 ```bash
-curl -s https://penny-passport.vercel.app/agents/penny/agent-card.json | sha256sum   # 3484d6ce…5e25e44
+curl -s https://penny-passport.vercel.app/agents/penny/agent-card.json | sha256sum   # 3484d6ce…5f25e44
 curl -s "https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Wd81dn3JwiAs6agks?network=testnet"
 open https://penny-passport.vercel.app
 ```

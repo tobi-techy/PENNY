@@ -66,7 +66,7 @@ All of this was fetched on 28 November 2026. Nothing in this table is asserted f
 
 | Agent | Token | Badge | `badge_valid` | Card SHA-256 (served = pinned) |
 | --- | --- | --- | --- | --- |
-| Penny | 1169 | `JyP9Wd81dn3JwiAs6agks` | true | `3484d6ce…5e25e44` |
+| Penny | 1169 | `JyP9Wd81dn3JwiAs6agks` | true | `3484d6ce…5f25e44` |
 | Guard | 1170 | `JyP9WeDVZoYEmqQfdWWtd` | true | `8414adfb…32c2e41ffb` |
 | Invest | 1171 | `JyP9WfJyVq3AbxeVcM9Sp` | true | `526367d2…cef1ea3497` |
 | Mail | 1172 | `JyP9WgQTRrY6S5tFdiQi3` | true | `2832e329…0bc2f1dbe` |

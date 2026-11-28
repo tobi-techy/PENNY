@@ -127,6 +127,6 @@ Implemented `scripts/concordium/export-static.mjs` (`bun run concordium:export`)
 - `vercel.json` sets `application/json` and `access-control-allow-origin: *` on card paths
 - a tampered card makes the export exit 1 with `!= pinned` instead of writing a bad pin
 
-Verified over real HTTP on 28 November 2026: each agent's served card file hashes to exactly its pinned value — Penny `3484d6ce…5e25e44`, Guard `8414adfb…32c2e41ffb`, Invest `526367d2…cef1ea3497`, Mail `2832e329…0bc2f1dbe` — against the `cardSha256` entries in `config/concordium-agents.json`.
+Verified over real HTTP on 28 November 2026: each agent's served card file hashes to exactly its pinned value — Penny `3484d6ce…5f25e44`, Guard `8414adfb…32c2e41ffb`, Invest `526367d2…cef1ea3497`, Mail `2832e329…0bc2f1dbe` — against the `cardSha256` entries in `config/concordium-agents.json`.
 
 An earlier pass recorded `6f10957e…cb67` here as the served hash. That is a card revision from before the final re-pin, it matches none of the current pins, and calling it "the" served hash would have sent a reader looking for something that no longer exists.
