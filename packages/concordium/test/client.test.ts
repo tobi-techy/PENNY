@@ -154,6 +154,73 @@ describe('ConcordiumClient.verifyOwner', () => {
     expect(out.verdict).toBe('unavailable');
     expect(out.agents).toEqual([]);
   });
+
+  test('an owner body with unvalidated agent entries is rejected, not read as a badge', async () => {
+    // The badge schema only demands `badge_valid`, so it used to accept this
+    // body and pass `agents` through untouched; the string "false" is truthy,
+    // which turned a rejected agent into a verified owner.
+    const client = new ConcordiumClient({
+      fetch: async () =>
+        json({
+          network: 'testnet',
+          account: OWNER,
+          badge_valid: false,
+          agents: [{ badge_valid: 'false', checks: {} }],
+        }),
+      now: () => 0,
+    });
+    const out = await client.verifyOwner(OWNER);
+
+    expect(out.verdict).toBe('unavailable');
+    expect(out.agents).toEqual([]);
+    expect(out.validCount).toBe(0);
+    expect(out.error).toContain('owner check response');
+  });
+
+  test('a badge_valid agent that is not on chain does not verify the owner', async () => {
+    const client = new ConcordiumClient({
+      fetch: async () =>
+        json({
+          network: 'testnet',
+          account: OWNER,
+          agent_count: 1,
+          agents: [{ ...valid, checks: { ...valid.checks, on_chain_agent_found: false } }],
+        }),
+      now: () => 0,
+    });
+    const out = await client.verifyOwner(OWNER);
+
+    expect(out.verdict).not.toBe('verified');
+    expect(out.verdict).toBe('unknown');
+    expect(out.validCount).toBe(0);
+    expect(out.invalidCount).toBe(1);
+  });
+
+  test('a valid agent beside an off-chain one counts one valid, not two', async () => {
+    const client = new ConcordiumClient({
+      fetch: async () =>
+        json({
+          network: 'testnet',
+          account: OWNER,
+          agent_count: 2,
+          agents: [
+            valid,
+            {
+              ...valid,
+              token_id: 1170,
+              token_address: 'badge-off-chain',
+              checks: { ...valid.checks, on_chain_agent_found: false },
+            },
+          ],
+        }),
+      now: () => 0,
+    });
+    const out = await client.verifyOwner(OWNER);
+
+    expect(out.verdict).toBe('invalid');
+    expect(out.validCount).toBe(1);
+    expect(out.invalidCount).toBe(1);
+  });
 });
 
 describe('ConcordiumClient', () => {
