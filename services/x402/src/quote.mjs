@@ -81,11 +81,22 @@ export async function fetchPublished(url, { timeoutMs = 5000 } = {}) {
 }
 
 /**
- * The buyer's own ceiling, compared as integers. Amounts arrive as strings on
- * the wire and CCD has six decimals, so a float here would round a payment into
- * or out of the cap.
+ * An atomic amount as an integer, or null when the value is not one.
+ *
+ * Amounts arrive as strings on the wire and CCD has six decimals, so a float
+ * here would round a payment into or out of the cap. A seller that publishes
+ * "0.5", a bare number in an object, or anything else non-integral has published
+ * a broken quote: that is refused, never rounded.
  */
+export function atomicAmount(value) {
+  const text = String(value ?? '').trim();
+  return /^\d+$/.test(text) ? BigInt(text) : null;
+}
+
+/** The buyer's own ceiling, compared as integers. Not comparable reads as not over. */
 export function exceedsCap(amountAtomic, capAtomic) {
-  const amount = BigInt(String(amountAtomic ?? '').trim() || '0');
-  return amount > BigInt(String(capAtomic).trim());
+  const amount = atomicAmount(amountAtomic);
+  const cap = atomicAmount(capAtomic);
+  if (amount === null || cap === null) return false;
+  return amount > cap;
 }

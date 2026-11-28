@@ -7,8 +7,9 @@
 //     `agentWallet`, so the registry is the source of truth for where an agent
 //     gets paid. Repoint the registry entry and this follows.
 //  2. An agent without a valid Verified by Concordium badge is refused before
-//     any payment is processed. The seller asks whether a verified human stands
-//     behind the buyer, which is the reverse of the usual direction of trust.
+//     any payment is processed. The seller asks the registry whether the buyer's
+//     agent is registered and badged there — no credential is read — which is the
+//     reverse of the usual direction of trust.
 //  3. Settlement goes through our own facilitator, which sponsors the network
 //     fee, so the buyer needs CCD for the price but never for gas.
 
@@ -86,7 +87,7 @@ async function resolvePayTo() {
 const payTo = await resolvePayTo();
 
 /**
- * Does a verified human stand behind the agent paying us?
+ * Is the agent paying us registered and badged in the Concordium agent registry?
  *
  * Fails closed. If the registry cannot answer, we do not take money we cannot
  * account for.
@@ -154,7 +155,7 @@ const gate = async (c, next) => {
       {
         error: 'verified_badge_required',
         message:
-          'This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.',
+          'This agent only sells to agents registered with a valid Verified by Concordium badge in the Concordium agent registry, so a registered, badged agent stands behind the buyer.',
         payer,
         how: 'https://agent-registry.concordium.com/',
         detail: gateResult.detail,

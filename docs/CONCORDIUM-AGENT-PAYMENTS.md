@@ -64,7 +64,7 @@ Penny (client)                    Guard's seller (server)              Facilitat
 Three properties make this more than a checkout flow:
 
 1. **`payTo` is not hardcoded.** It is read from the agent's on-chain `agentWallet` via CIS-8004 `getAgentWallet`. Change the registry entry and every client that resolves it pays the new address. The registry becomes the source of truth for where an agent gets paid.
-2. **The seller checks the buyer's badge before charging.** That is the reverse of the usual flow, where you prove yourself to a bank. Here a machine checks whether a verified human stands behind the agent paying it, and refuses if not.
+2. **The seller checks the buyer's badge before charging.** That is the reverse of the usual flow, where you prove yourself to a bank. Here a machine asks the Concordium agent registry whether the paying agent is registered there with a valid badge, and refuses if it is not.
 3. **The payer account and the checked badge are the same identity.** This is the claim worth making in the demo: on Concordium the payment sender is linked to a verified owner at account creation, so identity and payment are the same object rather than two records glued together afterwards.
 
 ### What Penny does with it
@@ -188,21 +188,51 @@ export CONCORDIUM_STATE_DIR=$HOME/.capy/work/x402-state   # anything outside the
 node scripts/concordium/provision-testnet.mjs accounts     # identity, credentials 0-2, faucet funding
 node scripts/concordium/provision-testnet.mjs buyer        # register the buyer token, pin its card, check the badge
 
-PENNY_CONCORDIUM_SEED=$CONCORDIUM_STATE_DIR/seed.txt \
-PENNY_CONCORDIUM_CREDENTIAL=0 PENNY_X402_SPONSOR=3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9 \
+# One seed export reaches every command below, including the payer subprocesses
+# settle-evidence.mjs spawns. The addresses come from the account facts the
+# provisioning script just wrote, not from an earlier run's proof.
+export PENNY_CONCORDIUM_SEED=$CONCORDIUM_STATE_DIR/seed.txt
+ACCOUNTS=config/concordium-testnet-accounts.json
+SPONSOR=$(node -p "require('./$ACCOUNTS').accounts.sponsor.address")
+PAYER=$(node -p "require('./$ACCOUNTS').accounts.payer.address")
+
+PENNY_X402_PAYER_CREDENTIAL=0 PENNY_X402_SPONSOR=$SPONSOR \
   node services/x402/src/facilitator.mjs &
 PENNY_X402_PORT=4020 PENNY_X402_FACILITATOR_URL=http://localhost:4021 \
   node services/x402/src/server.mjs &
 
 # the buyer is credential 1 of the same seed; refuse to run if it is the payee
-PENNY_X402_PAYER=4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe \
-PENNY_CONCORDIUM_CREDENTIAL=1 \
+PENNY_X402_PAYER=$PAYER PENNY_X402_PAYER_CREDENTIAL=1 \
   node services/x402/src/pay.mjs 'http://localhost:4020/guard/review?topic=acme-ltd' --json
 
 node scripts/concordium/settle-evidence.mjs   # writes docs/x402-settlement-evidence.json
 ```
 
-The facilitator's signer is the seed's credential 0, so `PENNY_CONCORDIUM_CREDENTIAL`
+The provisioning script prints this block with the addresses it actually deployed,
+so a fresh state directory never inherits a previous proof's sponsor.
+
+### The engine's side of the demo
+
+The engine pays a peer agent from the approve press, and it needs its own settings
+for that. They are seven lines, and a missing one is a refusal, not a simulation:
+
+```bash
+X402_PAY=1
+DRY_RUN=0
+CONCORDIUM_NETWORK=testnet
+X402_PAYER_SEED_PATH=$CONCORDIUM_STATE_DIR/seed.txt
+X402_PAYER_CREDENTIAL=1
+X402_PAYER_ACCOUNT=<the payer address from config/concordium-testnet-accounts.json>
+X402_MAX_CCD=1
+```
+
+`X402_MAX_CCD` defaults to `0.05` CCD and Guard quotes `0.5` CCD, so the default
+ceiling is below the price on purpose: nothing spends without a person raising the
+ceiling to cover it. `provision-testnet.mjs accounts` prints exactly this block
+with the deployed addresses filled in, which is the copy to paste rather than one
+reconstructed from source at record time.
+
+The facilitator's signer is the seed's credential 0, so `PENNY_X402_PAYER_CREDENTIAL`
 must agree with the account named in `PENNY_X402_SPONSOR`; it refuses to start when
 they differ, rather than sponsoring a transaction it cannot sign. The facilitator
 also takes `PENNY_X402_SELLER_URL` when the resource it checks against is not the
@@ -216,9 +246,11 @@ bun test services/x402/test/quote.test.mjs   # the quote comparison, no network
 cd services/x402 && npm run test:node        # derived keys differ per credential
 ```
 
-The credential-derivation test is the guard on the bug above: it asserts that
-credential 1 of one identity derives a different key from credential 0, so the
-mistake cannot come back as a passing build.
+Both run in CI on every push, in the `x402-node` job, so neither is a check
+someone has to remember. The credential-derivation test is the guard on the bug
+above: it loads the real signer with `PENNY_X402_PAYER_CREDENTIAL=1` and asserts
+it derives a different key from credential 0, so the argument-order mistake
+cannot come back as a passing build.
 
 ### The facilitator sponsors only what the seller published
 

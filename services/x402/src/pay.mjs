@@ -14,7 +14,7 @@
 //   That is how the engine drives a payment: it runs on Bun, which cannot import
 //   web-sdk 12, so the payment has to happen in a Node subprocess.
 //
-// The payer's credential is explicit (PENNY_CONCORDIUM_CREDENTIAL), and the run
+// The payer's credential is explicit (PENNY_X402_PAYER_CREDENTIAL), and the run
 // refuses if the paying account is also the payee: x402's exact scheme requires
 // sponsor, payer and payee to be three different accounts, and a demo where the
 // payer is the payee proves nothing.
@@ -24,7 +24,7 @@ import { getExplorerTxUrl } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from '@x402/core/http';
 import { wrapFetchWithPaymentFromConfig } from '@x402/fetch';
-import { exceedsCap } from './quote.mjs';
+import { atomicAmount, exceedsCap } from './quote.mjs';
 import { accountForCredential, CAIP2, loadSigner, NETWORK } from './shared.mjs';
 
 const JSON_MODE = process.argv.includes('--json') || process.env.PENNY_X402_JSON === '1';
@@ -167,6 +167,20 @@ const quotedAmount =
 result.amountAtomic = quotedAmount == null || quotedAmount === '' ? null : String(quotedAmount);
 result.asset = requirement?.asset ?? result.asset;
 note(`quote: ${result.amountAtomic ?? '?'} atomic ${result.asset} to ${result.payee}`);
+
+if (atomicAmount(MAX_PER_PAYMENT) === null) {
+  result.error = `cap_invalid: PENNY_X402_MAX_PER_PAYMENT is "${MAX_PER_PAYMENT}", which is not an integer amount of atomic CCD`;
+  note(result.error);
+  emit(result, 2);
+  process.exit(2);
+}
+
+if (result.amountAtomic != null && atomicAmount(result.amountAtomic) === null) {
+  result.error = `quote_amount_invalid: the seller quoted ${JSON.stringify(result.amountAtomic)}, which is not an integer amount of atomic CCD`;
+  note(result.error);
+  emit(result, 2);
+  process.exit(2);
+}
 
 if (result.amountAtomic != null && exceedsCap(result.amountAtomic, MAX_PER_PAYMENT)) {
   result.error = `quote_above_cap: ${result.amountAtomic} atomic CCD is over the ${MAX_PER_PAYMENT} cap`;

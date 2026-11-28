@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { createServer } from 'node:http';
-import { exceedsCap, fetchPublished, matchIssued, publishedTerms, terms } from '../src/quote.mjs';
+import {
+  atomicAmount,
+  exceedsCap,
+  fetchPublished,
+  matchIssued,
+  publishedTerms,
+  terms,
+} from '../src/quote.mjs';
 
 const PUBLISHED = {
   scheme: 'exact',
@@ -138,5 +145,19 @@ describe('the buyer cap', () => {
   test('compares integers, not floats, past the range a double rounds', () => {
     expect(exceedsCap('2000001', '2000000')).toBe(true);
     expect(exceedsCap('9007199254740993', '9007199254740992')).toBe(true);
+  });
+
+  test('does not throw on a quote that is not an integer amount', () => {
+    // "0.5" is 0.0000005 CCD written wrong; an object is a broken quote. Both
+    // used to reach BigInt() and kill the process before any JSON was printed.
+    for (const bad of ['0.5', 'abc', '', '  ', { amount: '1' }, '1e6', '-1']) {
+      expect(() => exceedsCap(bad, '2000000')).not.toThrow();
+      expect(atomicAmount(bad)).toBeNull();
+    }
+  });
+
+  test('rejects a cap that is not an integer amount', () => {
+    expect(atomicAmount('0.05')).toBeNull();
+    expect(exceedsCap('500000', '0.05')).toBe(false);
   });
 });

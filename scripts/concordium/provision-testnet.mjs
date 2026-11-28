@@ -200,14 +200,24 @@ async function stageAccounts() {
   if (previous?.buyerAgent) accounts.buyerAgent = previous.buyerAgent;
   writeAccountsFile(accounts);
 
+  const seedPath = join(STATE_DIR, 'seed.txt');
   log('');
   log('use these with the x402 service:');
-  log(`  PENNY_CONCORDIUM_SEED=${join(STATE_DIR, 'seed.txt')}`);
+  log(`  PENNY_CONCORDIUM_SEED=${seedPath}`);
   log(`  PENNY_X402_SPONSOR=${accounts.accounts.sponsor.address}`);
-  log(`  PENNY_X402_PAYER=${accounts.accounts.payer.address} PENNY_CONCORDIUM_CREDENTIAL=1`);
+  log(`  PENNY_X402_PAYER=${accounts.accounts.payer.address} PENNY_X402_PAYER_CREDENTIAL=1`);
   log(
-    `  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_CONCORDIUM_CREDENTIAL=2`,
+    `  unbadged control: PENNY_X402_PAYER=${accounts.accounts.control.address} PENNY_X402_PAYER_CREDENTIAL=2`,
   );
+  log('');
+  log('and this block in the engine .env, so the demo records without a guess:');
+  log('  X402_PAY=1');
+  log('  DRY_RUN=0');
+  log('  CONCORDIUM_NETWORK=testnet');
+  log(`  X402_PAYER_SEED_PATH=${seedPath}`);
+  log('  X402_PAYER_CREDENTIAL=1            # the payer is credential 1 of this seed');
+  log(`  X402_PAYER_ACCOUNT=${accounts.accounts.payer.address}`);
+  log('  X402_MAX_CCD=1                     # Guard quotes 0.5 CCD; the ceiling must cover it');
   return accounts;
 }
 

@@ -52,9 +52,10 @@ export function readTestnetAccounts() {
  * Explicit on purpose. One identity can hold several credentials, and each is a
  * separate account, so a hardcoded 0 silently makes every role the same account
  * — which is exactly the state in which x402's sponsor-must-not-be-payer rule
- * can never be satisfied.
+ * can never be satisfied. The engine passes this name to the payer it spawns,
+ * so the printed provisioning recipe and the signer read the same variable.
  */
-export const CREDENTIAL = Number(process.env.PENNY_CONCORDIUM_CREDENTIAL ?? 0);
+export const CREDENTIAL = Number(process.env.PENNY_X402_PAYER_CREDENTIAL ?? 0);
 
 /**
  * The account a credential controls.

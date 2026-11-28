@@ -63,7 +63,7 @@ const controlled = accountForCredential(credential).address;
 if (controlled !== sponsor) {
   throw new Error(
     `sponsor ${sponsor} is not the account credential ${credential} controls (${controlled}); ` +
-      'set PENNY_CONCORDIUM_CREDENTIAL to the credential that owns the sponsor account',
+      'set PENNY_X402_PAYER_CREDENTIAL to the credential that owns the sponsor account',
   );
 }
 const [host, port] = parseGrpcUrl(

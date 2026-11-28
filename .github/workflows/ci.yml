@@ -84,3 +84,24 @@ jobs:
         with:
           node-version: 24
       - run: node --dns-result-order=ipv4first scripts/concordium/verify.mjs
+  x402-node:
+    runs-on: ubuntu-latest
+    # services/x402 is its own Node tree (@x402/concordium needs web-sdk 12, which
+    # Bun cannot import), so the root `bun test` never sees these: the credential
+    # derivation that broke settlement and the quote/cap comparison are gated here.
+    defaults:
+      run:
+        working-directory: services/x402
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/x402/package-lock.json
+      - run: npm ci
+      - run: npm run test:node
+      - run: bun test test/quote.test.mjs

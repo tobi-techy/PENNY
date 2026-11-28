@@ -51,7 +51,7 @@ async function runPayment(credential) {
   const child = spawn(process.execPath, [PAY_CLI, url, '--json'], {
     env: {
       ...process.env,
-      PENNY_CONCORDIUM_CREDENTIAL: String(credential),
+      PENNY_X402_PAYER_CREDENTIAL: String(credential),
       PENNY_X402_PAYER: credential === 1 ? payer : credential === 2 ? control : sponsor,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
