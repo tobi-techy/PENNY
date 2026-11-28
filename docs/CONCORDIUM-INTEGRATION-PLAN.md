@@ -1,8 +1,16 @@
 # Deep Concordium integration: plan
 
-## Status (16 Nov 2026)
+## Status (28 Nov 2026)
 
-Phase 1 complete: cards rebuilt against `https://penny-passport.vercel.app`, deployed, re-pinned (pin TXs in `CONCORDIUM_PROOF.md`), all four badges green. Nothing pushed yet; the plan's Phase 1.4 (CI drift check) and the Phase 2/3 items below are next.
+This header replaces the 16 November one, which said "nothing pushed yet" and listed Phase 2 as untouched. Both were true then and are false now.
+
+- **Cards are live and serving.** `https://penny-passport.vercel.app` answers for the crew index and all four agents; the four card files at `/agents/<slug>/agent-card.json` return 200. Re-fetched 28 Nov 2026.
+- **All four badges read valid**, with no issues and the served bytes matching the on-chain pins — the checks are spelled out below.
+- **The CIS-8 binding is done** (plan item 5): `registerExternalKey` [`aece7c75`](https://ccdexplorer.io/testnet/transaction/aece7c753e9f3ce20cadd88940f6d19cc89ba802bba57a36c0f8946638e1580d) and `setExternalReference` [`89053076`](https://ccdexplorer.io/testnet/transaction/890530761e1b1194a37f71f27b8f4f3fec60dce2a5ab6f0412bde8a35c31c62c), both 200 on CCDExplorer. `owner_of_key` resolves to the owner account with `near_account = penny-tobi.testnet`; `agent_by_external_reference` returns token 1169.
+- **The passport shows it** (item 7): each agent page carries "Also answers to `penny-tobi.testnet (near:testnet)`".
+- **Pushed.** The work is on a branch in [capy#27](https://github.com/tobi-techy/PENNY/pull/27), based on `droid/add-concordium`.
+
+Still open: Phase 1.4 (no CI job runs `concordium:verify` yet — `ci.yml` has no such step), Phase 2.6 (`verify_agent` does not surface the external reference), and Phase 3 in full.
 
 ## Where we actually are
 
@@ -10,7 +18,7 @@ Done and verified on testnet:
 
 - Owner account `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, headless identity, faucet funded.
 - Four agents registered on canonical CIS-8004 `<12802,0>`: Penny 1169, Guard 1170, Invest 1171, Mail 1172.
-- Four Agent Cards built from the MCP builders, pinned, and previously verified `badge_valid: true` with zero issues.
+- Four Agent Cards built from the MCP builders, pinned, and verified `badge_valid: true` with zero issues (28 Nov 2026; the 16 Nov outage and its cause are recorded below).
 - `packages/concordium`: typed client, verdict mapping, 22 tests.
 - `verify_agent` tool wired into the engine, off by default, 7 tests.
 - Passport routes at `/agents`, `/agents/:slug`, `/agents/:slug/agent-card.json`, `/agents/:slug/card.png`, `/.well-known/agent-card.json`, 10 tests.
@@ -25,23 +33,23 @@ The card URL is inside the bytes that get hashed and pinned on chain. So hosting
 
 ## Phase 1: make the evidence true again (no new concepts)
 
-1. **Choose the permanent card host.** Decided: **Vercel, static only.** See "Hosting" below for why the engine cannot go there. Run `bun run concordium:export` and deploy `apps/engine/public-static` as a static project.
+1. **Choose the permanent card host.** ✅ **Done: Vercel, static only.** See "Hosting" below for why the engine cannot go there. Run `bun run concordium:export` and deploy `apps/engine/public-static` as a static project.
 
    The exporter writes the pinned card bytes verbatim, the passport pages, `agents/index.json`, `.well-known/agent-card.json`, and a `vercel.json` that sets `content-type: application/json` plus `access-control-allow-origin: *` on the card paths, because a verifier on another origin has to be able to read them. It refuses to write a card whose bytes do not hash to the pinned SHA-256, so a bad pin fails the build instead of silently invalidating a badge.
 
    Automate the deploy with [`vercel build --prod` / `vercel deploy --prebuilt --prod`](https://vercel.com/docs/cli/deploy) so the exported directory is what ships. Vercel also serves `/agents/penny/agent-card.json` only if the file exists at that path, which is why the exporter writes both `agent-card.json` and `card.json`.
 
-2. **Set `CONCORDIUM_CARD_BASE_URL`** to the chosen base and rebuild all four cards.
-3. **Re-pin** all four with `bun run concordium:register pin <slug> <card-url>`, then re-run `bun run concordium:verify` and confirm `badge_valid: true` with zero issues for all four.
-4. **Guard against silent drift.** Run `bun run concordium:verify` on a schedule in CI, so a dead card host fails loudly instead of quietly invalidating four badges. This is the check that would have caught today's outage.
+2. **Set `CONCORDIUM_CARD_BASE_URL`** to the chosen base and rebuild all four cards. ✅ **Done** — `https://penny-passport.vercel.app`, rebuilt and re-pinned.
+3. **Re-pin** all four with `bun run concordium:register pin <slug> <card-url>`, then re-run `bun run concordium:verify` and confirm `badge_valid: true` with zero issues for all four. ✅ **Done** — see the badge status above.
+4. **Guard against silent drift.** ⬜ **Still open.** Run `bun run concordium:verify` on a schedule in CI, so a dead card host fails loudly instead of quietly invalidating four badges. This is the check that would have caught the 16 November outage.
 
 Done when: `CONCORDIUM_PROOF.md` shows four green badges against URLs we control, and CI re-checks them daily.
 
 ## Phase 2: make the identity binding real
 
-5. **CIS-8 bind Penny's operator NEAR key.** Needs a testnet ed25519 key. Flow: build via the MCP builder, sign locally with the ops script, submit, then resolve back with `agent_by_external_reference` and assert it returns token 1169.
-6. **Assert the binding inside `verify_agent`.** When a badge check returns an `external_reference`, surface the NEAR account so the tool can answer "is this agent the same operator as that NEAR account". That is the actual product claim and it is currently unproven.
-7. **Passport page shows the binding.** One line: the owner's NEAR account, with the CIS-8 lookup that proves it.
+5. **CIS-8 bind Penny's operator NEAR key.** ✅ **Done 16 Nov 2026.** ed25519 `be83f8c7…617a` bound with metadata `near_account = penny-tobi.testnet` ([`aece7c75`](https://ccdexplorer.io/testnet/transaction/aece7c753e9f3ce20cadd88940f6d19cc89ba802bba57a36c0f8946638e1580d)), then attached to token 1169 ([`89053076`](https://ccdexplorer.io/testnet/transaction/890530761e1b1194a37f71f27b8f4f3fec60dce2a5ab6f0412bde8a35c31c62c)). Resolved back on 28 Nov 2026: `owner_of_key` returns the owner account and `agent_by_external_reference` returns token 1169 with Penny's card hash. The registry labels the scheme `solana-ed25519` because it is an ed25519 key of the shape NEAR uses; the on-chain namespace `near:testnet` is what identifies it.
+6. **Assert the binding inside `verify_agent`.** ⬜ **Still open.** When a badge check returns an `external_reference`, surface the NEAR account so the tool can answer "is this agent the same operator as that NEAR account". That is the actual product claim and it is currently unproven: `tools.ts` returns verdict, owner, status and checks, and nothing about the reference.
+7. **Passport page shows the binding.** ✅ **Done.** Each agent page carries one line: "Also answers to `penny-tobi.testnet (near:testnet)`", next to a "Key binding" link to the CIS-8 transaction.
 
 Done when: `verify_agent` on Penny's badge returns both the Concordium owner and the bound NEAR account, and a test covers a mismatched binding.
 
@@ -55,9 +63,9 @@ Done when: an approval card visibly carries the counterparty's badge verdict, an
 
 ## Phase 4: prove it end to end
 
-11. **A live end-to-end test** (`apps/engine/test/concordium.e2e.test.ts`, skipped unless `CONCORDIUM_LIVE=1`) that hits the real registry for all four badges and asserts `verified`. Opt-in, so CI does not depend on a third party.
-12. **Demo script pass.** Update `docs/CONCORDIUM.md` section 10 to the new URLs and the binding step.
-13. **Submission text.** Components used, CCDExplorer links, production paragraph.
+11. **A live end-to-end test** (`apps/engine/test/concordium.e2e.test.ts`, skipped unless `CONCORDIUM_LIVE=1`) that hits the real registry for all four badges and asserts `verified`. ✅ **Done** — the file exists and is the one test `bun test` skips by default (710 pass, 1 skip on 28 Nov 2026), so CI never depends on a third party.
+12. **Demo script pass.** ⬜ **Partly done.** `docs/DEMO.md` now exists as a three-minute run sheet. `docs/CONCORDIUM.md` section 10 is another thread's file and still needs the new URLs.
+13. **Submission text.** ✅ **Done** — `docs/SUBMISSION.md`, rewritten 28 Nov 2026 with a verification path a judge can run, the evidence for each claim, and settlement marked pending rather than implied.
 
 ## Hosting
 
@@ -85,11 +93,15 @@ Deployed layout:
 
 Re-pinning after a host change is expected, not a mistake: the URL is part of the hashed document. Budget one re-pin per host change and avoid host churn.
 
-## What I need from you
+## What this needed from you
 
-- **Push approval** for `droid/add-concordium`, whenever you are ready. Nothing is pushed yet.
-- **A Vercel login** (`vercel login`). The CLI is installed but the stored token is invalid, so I cannot deploy or create the project. Once you are logged in I can run the export, deploy, then rebuild and re-pin the four cards against the deployed URL.
-- **A testnet ed25519 NEAR operator key** for the CIS-8 binding. If you would rather not hand a key over, say so and I will write the signing step as a snippet you run yourself.
+All three asks in this section were answered — the login and the key on 16 November 2026, the push approval later. They are recorded with what proves each one rather than deleted, because the plan is unreadable without knowing what it was waiting on.
+
+- **Push approval for `droid/add-concordium`.** ✅ Obtained. The work is on a branch in [capy#27](https://github.com/tobi-techy/PENNY/pull/27).
+- **A Vercel login** so the cards could be deployed and re-pinned against the deployed URL. ✅ Obtained. The static export is deployed and serving: `https://penny-passport.vercel.app` and the four card files answered 200 when re-fetched on 28 November 2026.
+- **A testnet ed25519 NEAR operator key** for the CIS-8 binding. ✅ Obtained and bound on chain: [`aece7c75`](https://ccdexplorer.io/testnet/transaction/aece7c753e9f3ce20cadd88940f6d19cc89ba802bba57a36c0f8946638e1580d), [`89053076`](https://ccdexplorer.io/testnet/transaction/890530761e1b1194a37f71f27b8f4f3fec60dce2a5ab6f0412bde8a35c31c62c).
+
+Nothing here is waiting on a person. The two open items are engineering: the CI drift check (Phase 1.4) and surfacing the external reference in `verify_agent` (Phase 2.6).
 
 ## Review findings from this pass
 
@@ -115,4 +127,6 @@ Implemented `scripts/concordium/export-static.mjs` (`bun run concordium:export`)
 - `vercel.json` sets `application/json` and `access-control-allow-origin: *` on card paths
 - a tampered card makes the export exit 1 with `!= pinned` instead of writing a bad pin
 
-Verified over real HTTP: served bytes hash to `6f10957e…cb67`, matching the pin.
+Verified over real HTTP on 28 November 2026: each agent's served card file hashes to exactly its pinned value — Penny `3484d6ce…5e25e44`, Guard `8414adfb…32c2e41ffb`, Invest `526367d2…cef1ea3497`, Mail `2832e329…0bc2f1dbe` — against the `cardSha256` entries in `config/concordium-agents.json`.
+
+An earlier pass recorded `6f10957e…cb67` here as the served hash. That is a card revision from before the final re-pin, it matches none of the current pins, and calling it "the" served hash would have sent a reader looking for something that no longer exists.
