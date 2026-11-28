@@ -56,5 +56,3 @@ export const OwnerCheckResponseSchema = z
   .loose();
 
 export type OwnerCheckResponse = z.infer<typeof OwnerCheckResponseSchema>;
-
-export const AnyCheckResponseSchema = z.union([BadgeCheckResponseSchema, OwnerCheckResponseSchema]);
