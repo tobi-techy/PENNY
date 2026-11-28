@@ -11,9 +11,13 @@
  *   X402_SERVICE_URL=http://127.0.0.1:4020/guard/review \
  *   X402_PAYER_SEED_PATH=.concordium/seed.txt \
  *   X402_PAYER_ACCOUNT=<funded payer> \
- *   X402_PAYER_CREDENTIAL=0 \
+ *   X402_PAYER_CREDENTIAL=<the credential that account's key sits on> \
  *   X402_MAX_CCD=1 \
  *   bun test test/x402-live-press.test.ts
+ *
+ * Two registry URLs matter and they are different settings: the engine reads
+ * `CONCORDIUM_MCP_URL` for the payee's badge at quote and press time, and the
+ * payer child reads `PENNY_REGISTRY_MCP` for its own gate before it signs.
  *
  * It prints three lines on success — the card's result line, the settlement hash
  * and the amount — which is the evidence the run sheet quotes.
@@ -100,7 +104,11 @@ describe.skipIf(!live)('a press on a quote card settles on testnet', () => {
         log: { warn: () => {} },
       },
       concordium: client,
-      x402: { serviceUrl, quote: (url: string) => quoteService(url) },
+      x402: {
+        serviceUrl,
+        quote: (url: string) => quoteService(url),
+        ceilingAtomic: maxAtomic,
+      },
       log: createLogger('silent'),
       now: () => new Date(),
     });
@@ -110,6 +118,8 @@ describe.skipIf(!live)('a press on a quote card settles on testnet', () => {
     expect(token).toBeTruthy();
     const drawn = await cardOf(token);
     expect(drawn.buttons.map((b) => b.id)).toContain('pay_agent');
+    // The ceiling the press is capped at is on the card, not left to be guessed.
+    expect(drawn.lines.map((l) => l.label)).toContain('Most I can send');
 
     const res = await press(token, 'pay_agent');
     expect(res.status).toBe(200);

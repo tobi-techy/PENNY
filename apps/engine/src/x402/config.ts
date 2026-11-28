@@ -137,21 +137,19 @@ export async function payBootProblems(e: PayBootEnv, d: PayBootDeps): Promise<st
     problems.push(`X402_PAY_SCRIPT is ${e.X402_PAY_SCRIPT}, and there is no file there`);
   }
 
-  // Credential 0 is the seed's own key, so it needs nothing else. A credential
-  // above it is a key on another account, and an account name on its own is a
-  // person half-way through a thought.
+  // The payer script derives its key from the credential index it is handed, so
+  // any index is payable. Credential 0 is the seed's own account; a credential
+  // above it is a key on a separately funded account, and that account has to be
+  // named with it, or the child signs for an account nobody funded.
   const hasAccount = d.present('X402_PAYER_ACCOUNT');
   if (hasAccount && !d.present('X402_PAYER_CREDENTIAL')) {
     problems.push(
       'X402_PAYER_ACCOUNT is set without X402_PAYER_CREDENTIAL, so nothing names which key on that account pays',
     );
   }
-  if (e.X402_PAYER_CREDENTIAL !== '0') {
-    const whose = hasAccount
-      ? ''
-      : ', and X402_PAYER_ACCOUNT is unset, so nothing names the account it belongs to';
+  if (e.X402_PAYER_CREDENTIAL !== '0' && !hasAccount) {
     problems.push(
-      `X402_PAYER_CREDENTIAL is ${e.X402_PAYER_CREDENTIAL}${whose}, and the payer script signs with credential 0 whatever index it is handed: set X402_PAYER_CREDENTIAL=0 until services/x402 takes the credential`,
+      `X402_PAYER_CREDENTIAL is ${e.X402_PAYER_CREDENTIAL}, a key on a funded account of its own, and X402_PAYER_ACCOUNT is unset, so nothing names the account it signs for`,
     );
   }
 

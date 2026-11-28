@@ -343,14 +343,26 @@ describe('x402 payer: a build that may not spend never signs', () => {
     });
   }
 
-  test('a credential the payer script ignores is refused instead of quietly ignored', async () => {
+  test('a funded payer on another credential pays from it', async () => {
+    // The child derives its key from the credential it is given, so a payer
+    // funded on credential 1 is a working payer, not a mistake to refuse.
     const f = fakeSpawn({ stdout: SETTLED_LINES });
-    const d = deps({ spawn: f.spawnFn, credential: '4' });
+    const d = deps({ spawn: f.spawnFn, credential: '1' });
+    const r = await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
+
+    expect(r.status).toBe('settled');
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.env.PENNY_X402_PAYER_CREDENTIAL).toBe('1');
+  });
+
+  test('a credential that is not a number is refused before the child runs', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES });
+    const d = deps({ spawn: f.spawnFn, credential: 'one' });
     const r = await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
 
     expect(r.status).toBe('refused');
     if (r.status !== 'refused') throw new Error('unreachable');
-    expect(r.reason).toContain('X402_PAYER_CREDENTIAL=0');
+    expect(r.reason).toContain('X402_PAYER_CREDENTIAL');
     expect(f.calls).toHaveLength(0);
   });
 

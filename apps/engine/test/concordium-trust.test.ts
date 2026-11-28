@@ -148,6 +148,7 @@ function surface(
     client?: ConcordiumClient | undefined;
     quote?: ServiceQuote | (() => Promise<ServiceQuote>);
     serviceUrl?: string | null;
+    ceilingAtomic?: string;
   } = {},
 ): TrustSurface {
   const q = over.quote;
@@ -164,6 +165,7 @@ function surface(
           x402: {
             serviceUrl: over.serviceUrl ?? SERVICE,
             quote: async () => (typeof q === 'function' ? q() : (q ?? QUOTE)),
+            ...(over.ceilingAtomic ? { ceilingAtomic: over.ceilingAtomic } : {}),
           },
         }),
     log: createLogger('silent'),
@@ -462,6 +464,12 @@ describe('the quote card: the press is what pays', () => {
     expect(reply).toContain('approve');
   });
 
+  test('the card says the most one payment can be before the press', async () => {
+    await surface({ ceilingAtomic: '1000000' }).answer(u.userId, u.space, { kind: 'quote' });
+    const row = await cardOf(lastToken());
+    expect(row.lines).toContainEqual({ label: 'Most I can send', value: '1 CCD per payment' });
+  });
+
   test('one press pays once and the card carries the receipt the payer gave', async () => {
     paid = [];
     payResult = {
@@ -647,7 +655,10 @@ describe('the quote card: the press is what pays', () => {
     const res = await press(token, 'pay_agent');
     expect(res.status).toBe(200);
     expect(paid).toEqual([]);
-    expect(copyOf(await cardOf(token))).toContain('more CCD than this build will send');
+    // The refusal names the ceiling rather than leaving the person to guess it.
+    expect(copyOf(await cardOf(token))).toContain(
+      'more CCD than this build will send in one payment (1 CCD)',
+    );
   });
 
   test('a service that cannot be reached answers without a card to press', async () => {
@@ -763,7 +774,9 @@ describe('a pay plan says exactly what it pays', () => {
     const badge = {
       payee: OWNER,
       state: 'invalid' as const,
+      why: 'the registry rejects its badge',
       agent: null,
+      badge: null,
       validCount: 0,
       total: 1,
       checkedAt: new Date('2026-11-05T19:00:00Z'),
@@ -771,11 +784,11 @@ describe('a pay plan says exactly what it pays', () => {
     const at = new Date('2026-11-05T19:05:00Z');
     const blocked = evaluatePayAgent({ plan: plan(), badge, now: at, ceilingAtomic: '1000000' });
     expect(blocked.decision).toBe('block');
-    expect(blocked.reasons.join(' ')).toContain('rejects its badge');
+    expect(blocked.reasons.join(' ')).toContain('the registry rejects its badge');
 
     const allowed = evaluatePayAgent({
       plan: plan(),
-      badge: { ...badge, state: 'valid', validCount: 1 },
+      badge: { ...badge, state: 'valid', why: 'its badge is valid on chain', validCount: 1 },
       now: at,
       ceilingAtomic: '1000000',
     });

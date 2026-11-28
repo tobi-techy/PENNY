@@ -145,7 +145,9 @@ describe('x402 pay: a boot that can spend is checked before it serves anything',
     expect(problems[0]).toContain('X402_PAYER_CREDENTIAL');
   });
 
-  test('a credential the payer script cannot sign with is refused at boot, not at the press', async () => {
+  test('a funded payer on another credential boots without complaint', async () => {
+    // The payer script derives its key from the credential index, so a payer
+    // funded on credential 1 with its account named is a working setting.
     const { env, deps, present } = build({
       X402_PAYER_CREDENTIAL: '1',
       X402_PAYER_ACCOUNT: '3ewJpdm',
@@ -153,8 +155,7 @@ describe('x402 pay: a boot that can spend is checked before it serves anything',
     present.add('X402_PAYER_ACCOUNT');
     present.add('X402_PAYER_CREDENTIAL');
     const problems = await payBootProblems(env, { ...deps, quote: quote('500000') });
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('X402_PAYER_CREDENTIAL=0');
+    expect(problems).toEqual([]);
   });
 
   test('a ceiling that is not an amount of CCD is refused', async () => {

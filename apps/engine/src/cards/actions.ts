@@ -11,7 +11,6 @@ import type { BotsRepo } from '../repo/bots.ts';
 import type { CardRow, CardsRepo, RemindersRepo } from '../repo/cards.ts';
 import type { PayAgent } from '../x402/payer.ts';
 import {
-  BADGE_STATUS,
   badgeGateLine,
   checkedAtLine,
   evaluatePayAgent,
@@ -281,8 +280,10 @@ export class CardActions {
       ? await this.d.payeeBadge(paying.payee)
       : {
           payee: paying.payee,
-          state: 'unavailable',
+          state: 'unknown',
+          why: 'nothing here can read a Concordium badge',
           agent: null,
+          badge: null,
           validCount: 0,
           total: 0,
           checkedAt: this.d.now(),
@@ -312,7 +313,7 @@ export class CardActions {
                   } satisfies CardLine,
                 ]
               : []),
-            { label: 'Badge', value: BADGE_STATUS[badge.state] },
+            { label: 'Badge', value: badge.why },
             { label: 'Checked', value: checkedAtLine(badge.checkedAt) },
             { label: 'Paid', value: 'nothing' },
           ],

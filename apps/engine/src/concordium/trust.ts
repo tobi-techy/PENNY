@@ -8,7 +8,7 @@
  */
 import type { BadgeCheck, BadgeVerdict, ConcordiumClient } from '@penny/concordium';
 import type { CardButton, CardLine } from '@penny/shared';
-import type { ServiceQuote } from '../brain/x402.ts';
+import { atomicToCcd, type ServiceQuote } from '../brain/x402.ts';
 import type { CardSender } from '../cards/sender.ts';
 import type { Logger } from '../lib/logger.ts';
 import {
@@ -18,13 +18,7 @@ import {
   type RegistryConfig,
 } from '../passport/routes.ts';
 import type { SpaceRef } from '../ports/messaging.ts';
-import {
-  BADGE_WHY,
-  badgeGateLine,
-  checkedAtLine,
-  payAgentPlan,
-  readPayeeBadge,
-} from '../x402/plan.ts';
+import { badgeGateLine, checkedAtLine, payAgentPlan, readPayeeBadge } from '../x402/plan.ts';
 import { isAccountAddress, type TrustAsk } from './intents.ts';
 
 export type TrustDeps = {
@@ -36,7 +30,12 @@ export type TrustDeps = {
   /** Absent when CONCORDIUM_VERIFY is off, which is when nothing is checked. */
   concordium?: ConcordiumClient;
   /** Absent when X402_QUOTE is off, which is when no price can be read. */
-  x402?: { quote: (url: string) => Promise<ServiceQuote>; serviceUrl: string };
+  x402?: {
+    quote: (url: string) => Promise<ServiceQuote>;
+    serviceUrl: string;
+    /** The most this build will send in one payment, shown before the press. */
+    ceilingAtomic?: string;
+  };
   log: Logger;
   /** Injected for tests; the badge read and the plan's expiry both use it. */
   now?: () => Date;
@@ -291,7 +290,7 @@ export class TrustSurface {
     if (!plan) {
       // Not payable: say which account and what the registry said about it, and
       // offer no button at all. A pay card is only ever drawn for a live badge.
-      const why = BADGE_WHY[badge.state];
+      const why = badge.why;
       await this.d.sender.send({
         userId,
         space,
@@ -325,6 +324,14 @@ export class TrustSurface {
       { label: 'Network', value: q.network },
       ...(q.description
         ? [{ label: 'What you get', value: q.description.slice(0, 120) } satisfies CardLine]
+        : []),
+      ...(x.ceilingAtomic
+        ? [
+            {
+              label: 'Most I can send',
+              value: `${atomicToCcd(x.ceilingAtomic)} CCD per payment`,
+            } satisfies CardLine,
+          ]
         : []),
       { label: 'Before it pays', value: badgeGateLine(badge.checkedAt) },
     ];

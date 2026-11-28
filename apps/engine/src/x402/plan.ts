@@ -9,6 +9,7 @@
  */
 import type { BadgeCheck, ConcordiumClient } from '@penny/concordium';
 import { z } from 'zod';
+import { atomicToCcd } from '../brain/x402.ts';
 import { isAccountAddress } from '../concordium/intents.ts';
 
 /** Atomic CCD, exactly: a positive whole number of atomic units, digits only. */
@@ -43,14 +44,23 @@ export type PayAgentPlan = z.infer<typeof PayAgentPlan>;
 /** How long a drawn pay card stays payable. */
 export const PAY_PLAN_TTL_MS = 10 * 60_000;
 
-export type PayeeBadgeState = 'valid' | 'invalid' | 'revoked' | 'unknown' | 'unavailable';
+/**
+ * What the registry said about the account a payment would credit, just now:
+ * valid, invalid, or unknown. `why` is the same verdict in words, so the card
+ * and a refusal line say one thing rather than two.
+ */
+export type PayeeBadgeState = 'valid' | 'invalid' | 'unknown';
 
 /** What the registry said about the account a payment would credit, just now. */
 export type PayeeBadge = {
   payee: string;
   state: PayeeBadgeState;
+  /** The verdict in a clause that finishes "…, and ". */
+  why: string;
   /** The registered agent whose badge stands behind the account, when one does. */
   agent: { name: string; badge: string } | null;
+  /** The first valid badge under the account, when there is one. */
+  badge: string | null;
   /** Valid badges under the account, out of everything the registry listed. */
   validCount: number;
   total: number;
@@ -81,38 +91,61 @@ export async function readPayeeBadge(
   now: () => Date = () => new Date(),
 ): Promise<PayeeBadge> {
   const checkedAt = now();
-  const nothing = (state: PayeeBadgeState): PayeeBadge => ({
+  const noRead = (why: string): PayeeBadge => ({
     payee,
-    state,
+    state: 'unknown',
+    why,
     agent: null,
+    badge: null,
     validCount: 0,
     total: 0,
     checkedAt,
   });
-  if (!client) return nothing('unavailable');
-  if (!isAccountAddress(payee)) return nothing('unknown');
+  if (!client) return noRead('nothing here can read a Concordium badge');
+  if (!isAccountAddress(payee)) return noRead('that is not a Concordium account address');
   try {
     const r = await client.verifyOwner(payee);
     const valid = r.agents.filter((a) => a.badgeValid === true);
     const first = valid[0];
-    const agent = first ? matchAgent(first, known) : null;
-    const state: PayeeBadgeState = first
-      ? 'valid'
-      : r.verdict === 'verified'
-        ? 'unknown'
-        : r.verdict;
+    if (first) {
+      const agent = matchAgent(first, known);
+      return {
+        payee,
+        state: 'valid',
+        why: 'its badge is valid on chain',
+        agent: agent ? { name: agent.name, badge: agent.badge } : null,
+        badge: first.tokenAddress ?? null,
+        validCount: valid.length,
+        total: r.agents.length,
+        checkedAt,
+      };
+    }
+    const said: { state: PayeeBadgeState; why: string } = NO_VALID_BADGE[r.verdict] ?? {
+      state: 'unknown',
+      why: "the registry didn't answer to check its badge",
+    };
     return {
       payee,
-      state,
-      agent: agent && first ? { name: agent.name, badge: agent.badge } : null,
-      validCount: valid.length,
+      ...said,
+      agent: null,
+      badge: null,
+      validCount: 0,
       total: r.agents.length,
       checkedAt,
     };
   } catch {
-    return nothing('unavailable');
+    return noRead("the registry didn't answer to check its badge");
   }
 }
+
+/** An answered "no": why the registry lists no valid badge under the account. */
+const NO_VALID_BADGE: Record<string, { state: PayeeBadgeState; why: string }> = {
+  verified: { state: 'invalid', why: 'no valid badge of its own is in the registry' },
+  revoked: { state: 'invalid', why: 'its badge has been revoked' },
+  invalid: { state: 'invalid', why: 'the registry rejects its badge' },
+  unknown: { state: 'unknown', why: 'the registry does not list it' },
+  unavailable: { state: 'unknown', why: "the registry didn't answer to check its badge" },
+};
 
 /** The plan a quote card carries: built from the 402, never from a model. */
 export function payAgentPlan(
@@ -150,24 +183,6 @@ export function badgeGateLine(at: Date): string {
   return `I only pay agents whose badge is valid now — checked ${checkedAtLine(at)}.`;
 }
 
-/** A badge state as a status, for a card line. */
-export const BADGE_STATUS: Record<PayeeBadgeState, string> = {
-  valid: 'valid on chain',
-  invalid: 'rejected by the registry',
-  revoked: 'revoked',
-  unknown: 'no badge found',
-  unavailable: "the registry didn't answer",
-};
-
-/** The same state as a clause: why a payment will not happen. */
-export const BADGE_WHY: Record<PayeeBadgeState, string> = {
-  valid: 'its badge is valid on chain',
-  invalid: 'the registry rejects its badge',
-  revoked: 'its badge has been revoked',
-  unknown: 'no badge of its own is in the registry',
-  unavailable: "the registry didn't answer to check its badge",
-};
-
 export type PayAgentVerdict = { decision: 'allow' | 'block'; reasons: string[] };
 
 /**
@@ -200,12 +215,14 @@ export function evaluatePayAgent(input: {
   if (input.badge.payee !== plan.payee) {
     block.push("I couldn't re-read the badge for the account this would pay.");
   } else if (input.badge.state !== 'valid') {
-    block.push(`I only pay agents whose badge is valid now, and ${BADGE_WHY[input.badge.state]}.`);
+    block.push(`I only pay agents whose badge is valid now, and ${input.badge.why}.`);
   }
   if (input.ceilingAtomic !== undefined) {
     try {
       if (BigInt(plan.amountAtomic) > BigInt(input.ceilingAtomic)) {
-        block.push('That is more CCD than this build will send in one payment.');
+        block.push(
+          `That is more CCD than this build will send in one payment (${atomicToCcd(input.ceilingAtomic)} CCD).`,
+        );
       }
     } catch {
       block.push("I couldn't read the amount on that card.");

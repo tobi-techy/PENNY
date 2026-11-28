@@ -139,7 +139,7 @@ export const PAYER_ENV: readonly PayerSetting[] = [
     setting: 'X402_PAYER_CREDENTIAL',
     child: 'PENNY_X402_PAYER_CREDENTIAL',
     whenUnset: '0',
-    whenWrong: 'paying another agent signs with credential 0: set X402_PAYER_CREDENTIAL=0',
+    whenWrong: 'paying another agent needs X402_PAYER_CREDENTIAL set to a credential number',
   },
   {
     setting: 'X402_MAX_CCD',
@@ -367,12 +367,8 @@ export class X402Payer {
     if (!existsSync(this.d.scriptPath)) {
       return 'paying another agent needs the payer script at X402_PAY_SCRIPT, which is not there';
     }
-    // The demo pays from credential 0 and nothing in this build needs another.
-    // A credential number is only meaningful once the payer script derives its
-    // key from it, and this branch's service tree does not: refusing is honest,
-    // where passing it through would be a setting that silently does nothing.
-    if (/^\d+$/.test(this.d.credential) && BigInt(this.d.credential) > 0n) {
-      return 'paying another agent signs with credential 0 on this build: set X402_PAYER_CREDENTIAL=0';
+    if (!/^\d+$/.test(this.d.credential)) {
+      return 'paying another agent needs X402_PAYER_CREDENTIAL set to a credential number';
     }
     if (!/^\d+$/.test(this.d.maxAtomic) || BigInt(this.d.maxAtomic) <= 0n) {
       return 'paying another agent needs X402_MAX_CCD set to a positive amount';
