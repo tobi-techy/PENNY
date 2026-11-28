@@ -37,6 +37,8 @@ export type PayAgent = (input: {
   userId: string;
   url: string;
   amountAtomic: string;
+  /** The payee the card named, when it named one. A mismatch is never reported as settled. */
+  payTo?: string;
 }) => Promise<PayOutcome>;
 
 type Spawned = {
@@ -128,10 +130,8 @@ export type Reported = {
   reason: string | null;
 };
 
-/** Strip the `[12:34:56] ` prefix `shared.mjs` puts on each log line. */
-function body(line: string): string {
-  return line.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/, '');
-}
+/** The stamp `shared.mjs` puts on each line the payer itself writes. */
+const STAMP = /^\[\d{2}:\d{2}:\d{2}\]\s*(.+)$/;
 
 const NONE_URL = '(none)';
 
@@ -143,40 +143,58 @@ const NONE_URL = '(none)';
  *   reason: <facilitator reason>
  *   no settlement header
  *
- * Returns null when the child printed none of them, which is the signal that the
- * run said nothing about money either way.
+ * Only stamped lines count. Everything the payer prints goes through `log()`,
+ * which prefixes `[HH:MM:SS]`; the resource body, which the seller writes, is
+ * printed after the log without a stamp. So the report is the leading run of
+ * stamped lines, and the body starts at the first line that carries no stamp.
+ * Returns null when that run holds none of the lines above.
  */
 export function settlementOfText(stdout: string): Reported | null {
-  const lines = stdout
-    .split('\n')
-    .map((l) => body(l.trim()))
-    .filter(Boolean);
-  let settled: 'yes' | 'no' | 'unknown' | null = null;
+  const stamped: string[] = [];
+  for (const raw of stdout.split('\n')) {
+    const m = STAMP.exec(raw.trim());
+    if (!m?.[1]) {
+      // The first unstamped line is where the body starts. Stop: a seller must
+      // not be able to add a settlement the payer never printed.
+      if (stamped.length) break;
+      continue;
+    }
+    stamped.push(m[1].trim());
+  }
+
+  // The decision is the first one printed: a later line cannot overwrite it.
+  const at = stamped.findIndex(
+    (l) => /^settled:\s*(yes|no)\b/i.test(l) || /^no settlement header/i.test(l),
+  );
+  if (at < 0) return null;
+  const decision = stamped[at] ?? '';
+
+  let settled: 'yes' | 'no' | 'unknown' = 'unknown';
   let txHash: string | null = null;
+  const said = /^settled:\s*(yes|no)\b(?:\s*tx\s+(\S+))?/i.exec(decision);
+  if (said) {
+    settled = said[1]?.toLowerCase() === 'yes' ? 'yes' : 'no';
+    if (said[2] && said[2] !== NONE_URL) txHash = said[2];
+  }
+
+  // Only the two lines the payer prints beside the decision, and only directly
+  // after it.
   let explorerUrl: string | null = null;
   let reason: string | null = null;
-
-  for (const line of lines) {
-    const s = /^settled:\s*(yes|no)\b(?:\s*tx\s+(\S+))?/i.exec(line);
-    if (s) {
-      settled = s[1]?.toLowerCase() === 'yes' ? 'yes' : 'no';
-      if (s[2] && s[2] !== NONE_URL) txHash = s[2];
-      continue;
-    }
-    if (/^no settlement header/i.test(line)) {
-      settled = settled ?? 'unknown';
-      continue;
-    }
+  for (const line of stamped.slice(at + 1)) {
     const e = /^explorer:\s*(\S+)/i.exec(line);
-    if (e?.[1] && e[1] !== NONE_URL) {
-      explorerUrl = e[1];
+    if (e?.[1]) {
+      if (e[1] !== NONE_URL && !explorerUrl) explorerUrl = e[1];
       continue;
     }
     const r = /^reason:\s*(.+)$/i.exec(line);
-    if (r?.[1]) reason = r[1].trim();
+    if (r?.[1]) {
+      if (!reason) reason = r[1].trim();
+      continue;
+    }
+    break;
   }
 
-  if (!settled) return null;
   return { settled, txHash, explorerUrl, price: null, payee: null, reason };
 }
 
@@ -229,22 +247,35 @@ export class X402Payer {
     if (!existsSync(this.d.scriptPath)) {
       return 'paying another agent needs the payer script at X402_PAY_SCRIPT, which is not there';
     }
+    // services/x402 signs with the account's first key whatever credential it is
+    // handed, so a credential this build names would be silently ignored. Paying
+    // from the wrong key of the same account is still the same account, but a
+    // setting that does nothing is a trap: refuse until the child honours it.
+    if (/^\d+$/.test(this.d.credential) && BigInt(this.d.credential) > 0n) {
+      return 'paying another agent signs with credential 0: set X402_PAYER_CREDENTIAL=0 until the payer script takes a credential';
+    }
     if (!/^\d+$/.test(this.d.maxAtomic) || BigInt(this.d.maxAtomic) <= 0n) {
       return 'paying another agent needs X402_MAX_CCD set to a positive amount';
     }
     return null;
   }
 
-  async pay(input: { url: string; amountAtomic: string }): Promise<PayOutcome> {
+  async pay(input: { url: string; amountAtomic: string; payTo?: string }): Promise<PayOutcome> {
     const missing = this.missing();
     if (missing) return { status: 'refused', reason: missing };
 
     if (!/^https?:\/\//.test(input.url)) {
       return { status: 'refused', reason: 'that is not a web address i can pay' };
     }
+    // The amount is what the card named, and only that. A card with no amount, a
+    // zero, or anything that is not whole atomic units is not a payment anyone
+    // approved, so it never falls back to the global ceiling.
+    if (!/^\d+$/.test(input.amountAtomic) || BigInt(input.amountAtomic) <= 0n) {
+      return { status: 'refused', reason: 'the card did not name an amount to pay' };
+    }
+    const approved = BigInt(input.amountAtomic);
     const ceiling = BigInt(this.d.maxAtomic);
-    const approved = /^\d+$/.test(input.amountAtomic) ? BigInt(input.amountAtomic) : null;
-    if (approved !== null && approved > ceiling) {
+    if (approved > ceiling) {
       return {
         status: 'refused',
         reason: `that costs ${atomicToCcd(input.amountAtomic)} CCD, over the ${atomicToCcd(ceiling.toString())} CCD ceiling`,
@@ -253,7 +284,7 @@ export class X402Payer {
     // The child's own spend control is the amount the person saw on the card, not
     // the global ceiling: the card is the authorisation, so a price that changes
     // between quote and pay cannot cost more than the approve press agreed to.
-    const cap = approved !== null && approved > 0n ? input.amountAtomic : this.d.maxAtomic;
+    const cap = input.amountAtomic;
 
     const childEnv: Record<string, string> = {
       PENNY_CONCORDIUM_SEED: this.d.seedPath ?? '',
@@ -347,6 +378,15 @@ export class X402Payer {
     }
 
     if (report.settled === 'no') {
+      if (report.txHash) {
+        // Refused and a transaction in the same breath: money may have moved.
+        this.d.log.warn({ code: run.code }, 'x402 refusal carried a transaction');
+        return {
+          status: 'unknown',
+          reason:
+            'the payer reported the payment as refused and also reported a transaction, so check the chain before paying again',
+        };
+      }
       this.d.log.info({ code: run.code }, 'x402 payment was refused');
       return {
         status: 'refused',
@@ -364,6 +404,18 @@ export class X402Payer {
           : 'the payer reported no settlement and no refusal';
       const why = report.reason ?? fromJson?.reason;
       return { status: 'unknown', reason: why ? `${said}: ${why}` : said };
+    }
+
+    // A settled payment to a payee other than the one the card named is not the
+    // payment the person approved, whatever the receipt says. The human lines
+    // name no payee, so the payer's JSON report supplies it when it has one.
+    const payee = report.payee ?? fromJson?.payee ?? null;
+    if (input.payTo && payee && payee !== input.payTo) {
+      this.d.log.warn({ payeeDiffers: true }, 'x402 settled to a different payee');
+      return {
+        status: 'unknown',
+        reason: 'the payer settled to a different account than the card named, so check the chain',
+      };
     }
 
     this.d.log.info({ txLength: report.txHash.length }, 'x402 settled');

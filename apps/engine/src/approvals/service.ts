@@ -367,7 +367,8 @@ export class ApprovalService {
     });
   }
 
-  private async frozen(userId: string): Promise<boolean> {
+  /** Is this person frozen? Public so every money path, the card press included, asks the same question. */
+  async isFrozen(userId: string): Promise<boolean> {
     const u = await this.d.users.byId(userId);
     return Boolean(u?.frozenAt);
   }
@@ -639,7 +640,7 @@ export class ApprovalService {
     quiet?: boolean;
   }): Promise<CreateResult> {
     const { userId, plan, bot } = input;
-    if (await this.frozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
+    if (await this.isFrozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
     const user = await this.d.users.byId(userId);
     const device = user ? await this.d.users.activeDevice(userId) : null;
     if (!user?.accountId || !device) {
@@ -855,7 +856,7 @@ export class ApprovalService {
     quiet?: boolean;
   }): Promise<CreateResult> {
     const { userId, bot, asset, amountUsd } = input;
-    if (await this.frozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
+    if (await this.isFrozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
     if (!this.d.invest)
       return { decision: 'needs_more_info', reasons: ["Investing isn't switched on yet."] };
     if (!isInvestAsset(asset))
@@ -1091,7 +1092,7 @@ export class ApprovalService {
     riskLabel: string;
     reissuedFrom?: string;
   }): Promise<{ approvalId: string; cardToken: string; url: string } | null> {
-    if (await this.frozen(input.userId)) return null;
+    if (await this.isFrozen(input.userId)) return null;
     const user = await this.d.users.byId(input.userId);
     const device = user ? await this.d.users.activeDevice(input.userId) : null;
     if (!user?.accountId || !device) {
@@ -1166,7 +1167,7 @@ export class ApprovalService {
     fromCard?: { id: string; tokenHash: string };
   }): Promise<CreateResult> {
     const { userId, plan, bot } = input;
-    if (await this.frozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
+    if (await this.isFrozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
     const user = await this.d.users.byId(userId);
     const device = user ? await this.d.users.activeDevice(userId) : null;
     if (!user?.accountId || !device) {
@@ -1378,7 +1379,7 @@ export class ApprovalService {
    */
   private async precheck(id: string, token: string | null): Promise<ApprovalRow> {
     const row = await this.load(id, token, 'mutate', 'submit');
-    if (!isUnfreeze(row) && (await this.frozen(row.userId))) {
+    if (!isUnfreeze(row) && (await this.isFrozen(row.userId))) {
       throw new ApprovalError(423, 'frozen', FROZEN_TEXT);
     }
     if (row.status !== 'pending')
@@ -1464,7 +1465,7 @@ export class ApprovalService {
   private async reissueOnce(row: ApprovalRow): Promise<string | null> {
     if (await this.d.approvals.byReissuedFrom(row.id)) return null;
     if ((await this.reissueDepth(row)) >= MAX_REISSUES) return null;
-    if (await this.frozen(row.userId)) return null;
+    if (await this.isFrozen(row.userId)) return null;
     const space = await this.spaceOf(row.id);
     if (!space) return null;
     const bot = row.botId && this.d.bots ? await this.d.bots.byId(row.botId) : null;
@@ -1732,7 +1733,7 @@ export class ApprovalService {
     userId: string,
     space: SpaceRef,
   ): Promise<'card_sent' | 'not_frozen' | 'unfrozen'> {
-    if (!(await this.frozen(userId))) return 'not_frozen';
+    if (!(await this.isFrozen(userId))) return 'not_frozen';
     const frozen = await this.d.users.frozenDevices(userId);
     if (frozen.length === 0) {
       // nothing was switched off (frozen before any setup): no key to protect, so the
@@ -1783,7 +1784,7 @@ export class ApprovalService {
     // must not be able to use up the user's Unfreeze card. The card is only spent
     // (ready -> approving, once) after the signature checks out.
     const fail = async (code: string) => new ApprovalError(422, code, "that didn't check out");
-    if (!(await this.frozen(card.userId))) {
+    if (!(await this.isFrozen(card.userId))) {
       await this.d.cards.update(card.id, { state: 'done', buttons: [] });
       return { status: 'not_frozen' };
     }

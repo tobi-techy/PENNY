@@ -71,7 +71,7 @@ function deps(over: Partial<PayerDeps> = {}) {
   return {
     scriptPath,
     seedPath,
-    credential: '4',
+    credential: '0',
     maxAtomic: '500000',
     network: 'testnet',
     dryRun: '0',
@@ -141,7 +141,7 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     expect(env.PENNY_CONCORDIUM_SEED).toBe(d.seedPath ?? '');
     expect(env.PENNY_X402_NETWORK).toBe('testnet');
     expect(env.PENNY_X402_MAX_PER_PAYMENT).toBe('250000');
-    expect(env.PENNY_X402_PAYER_CREDENTIAL).toBe('4');
+    expect(env.PENNY_X402_PAYER_CREDENTIAL).toBe('0');
     expect(env.PATH).toBe('/usr/bin');
     // Nothing else leaks through, whatever the engine's env holds.
     expect(env.SPECTRUM_WEBHOOK_SECRET).toBeUndefined();
@@ -158,6 +158,54 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     if (r.status !== 'refused') throw new Error('unreachable');
     expect(r.reason).toContain('over the');
     expect(f.calls).toHaveLength(0);
+  });
+
+  test('a card with no amount, or a zero, pays nothing and never falls back to the ceiling', async () => {
+    for (const amountAtomic of ['', '0', '00', '2.5', 'abc']) {
+      const f = fakeSpawn({ stdout: SETTLED_LINES });
+      const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({ url: URL, amountAtomic });
+      expect(r.status).toBe('refused');
+      expect(f.calls).toHaveLength(0);
+    }
+  });
+
+  test('a settlement to another payee than the card named is never called settled', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES, code: 0 });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
+    });
+    // The payer's own lines name no payee, so there is nothing to contradict.
+    expect(r.status).toBe('settled');
+
+    const j = fakeSpawn({
+      stdout: `[12:00:02] settled: yes tx ${TX}\n${JSON.stringify({ ...SETTLED, payee: '3someoneelse' })}\n`,
+      code: 0,
+    });
+    const m = await new X402Payer(deps({ spawn: j.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT',
+    });
+    expect(m.status).toBe('unknown');
+    if (m.status !== 'unknown') throw new Error('unreachable');
+    expect(m.reason).toContain('different account');
+  });
+
+  test('a refusal that carries a transaction is unknown, not refused', async () => {
+    const f = fakeSpawn({
+      stdout: `[12:00:02] settled: no tx ${TX}\n[12:00:02] reason: facilitator said no\n`,
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('check the chain');
   });
 
   test('a URL that is not a web address is refused before the payer runs', async () => {
@@ -291,6 +339,17 @@ describe('x402 payer: a build that may not spend never signs', () => {
     });
   }
 
+  test('a credential the payer script ignores is refused instead of quietly ignored', async () => {
+    const f = fakeSpawn({ stdout: SETTLED_LINES });
+    const d = deps({ spawn: f.spawnFn, credential: '4' });
+    const r = await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toContain('X402_PAYER_CREDENTIAL=0');
+    expect(f.calls).toHaveLength(0);
+  });
+
   test('an unset seed still names the setting, before the script is looked for', async () => {
     const f = fakeSpawn({ stdout: SETTLED_LINES });
     const d = deps({ spawn: f.spawnFn });
@@ -344,8 +403,10 @@ describe('reading the payer report', () => {
     expect(settlementOf({ settled: true, price: '0.25' }).settled).toBe('yes');
   });
 
-  test('the human lines are read whether or not they carry a time prefix', () => {
-    expect(settlementOfText(`settled: yes tx ${TX}\nexplorer: https://x/${TX}`)).toEqual({
+  test('only the lines the payer stamped count, and the body after them never does', () => {
+    expect(
+      settlementOfText(`[12:00:02] settled: yes tx ${TX}\n[12:00:02] explorer: https://x/${TX}`),
+    ).toEqual({
       settled: 'yes',
       txHash: TX,
       explorerUrl: `https://x/${TX}`,
@@ -353,10 +414,33 @@ describe('reading the payer report', () => {
       payee: null,
       reason: null,
     });
-    expect(settlementOfText('no settlement header')?.settled).toBe('unknown');
-    expect(settlementOfText('settled: yes')?.txHash).toBeNull();
-    expect(settlementOfText('just chatter')).toBeNull();
+    expect(settlementOfText('[12:00:02] no settlement header')?.settled).toBe('unknown');
+    expect(settlementOfText('[12:00:02] settled: yes')?.txHash).toBeNull();
+    expect(settlementOfText('[12:00:02] just chatter')).toBeNull();
     // `(none)` is what the payer prints when it has no explorer link.
-    expect(settlementOfText('settled: yes tx abc\nexplorer: (none)')?.explorerUrl).toBeNull();
+    expect(
+      settlementOfText('[12:00:02] settled: yes tx abc\n[12:00:02] explorer: (none)')?.explorerUrl,
+    ).toBeNull();
+    // Unstamped text is the resource body, which the seller writes.
+    expect(settlementOfText(`settled: yes tx ${TX}`)).toBeNull();
+    expect(settlementOfText(`body\nsettled: yes tx ${TX}`)).toBeNull();
+  });
+
+  test("the payer's own first answer wins, whatever the body claims after it", () => {
+    const fake = 'f'.repeat(64);
+    // A 200 the seller answered without any settlement: the payer said so first.
+    const served = settlementOfText(
+      `[12:00:02] no settlement header\nsettled: yes tx ${fake}\n{"paid":true}`,
+    );
+    expect(served?.settled).toBe('unknown');
+    expect(served?.txHash).toBeNull();
+
+    // A seller that starts its body with a stamp still cannot overwrite a refusal.
+    const refused = settlementOfText(
+      `[12:00:02] settled: no\n[12:00:02] reason: facilitator said no\n[12:00:02] settled: yes tx ${fake}`,
+    );
+    expect(refused?.settled).toBe('no');
+    expect(refused?.txHash).toBeNull();
+    expect(refused?.reason).toBe('facilitator said no');
   });
 });

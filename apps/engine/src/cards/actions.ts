@@ -3,6 +3,7 @@ import {
   AFTER_EXPIRY_BUTTON_MS,
   ApprovalError,
   type ApprovalService,
+  FROZEN_TEXT,
 } from '../approvals/service.ts';
 import { sha256Hex } from '../lib/crypto.ts';
 import type { Logger } from '../lib/logger.ts';
@@ -234,10 +235,14 @@ export class CardActions {
   }
 
   /**
-   * Pay what a quote card asked for. The press is the person's authorisation, so
-   * there is no Face ID step: nothing here signs with a device key and Guard is
-   * not involved. The payer keeps its own ceiling, and a settlement is reported
-   * only from the receipt the payer handed back.
+   * Pay what a quote card asked for. Nothing here signs with a device key and
+   * Guard is not involved: the card token is the only thing the press presents.
+   * That is the known gap this press ships with, not a claim that it is approved
+   * — the typed approval rail that puts it behind Face ID belongs in
+   * packages/shared and the client, and the card names the exact atomic amount
+   * and payee so the person sees what the press spends. The payer caps the child
+   * at the card's amount, refuses a press while the person is frozen, and reports
+   * a settlement only from the receipt the payer handed back.
    */
   private async payQuoted(
     row: CardRow,
@@ -249,12 +254,27 @@ export class CardActions {
       throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
     const quote = (payload.x402Quote ?? {}) as Record<string, unknown>;
     const amountAtomic = typeof quote.amountAtomic === 'string' ? quote.amountAtomic : '';
-    if (!amountAtomic) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
+    // The card's own amount is the authorisation: no amount, a zero, or anything
+    // that is not whole atomic units is not something a person approved.
+    if (!/^\d+$/.test(amountAtomic) || BigInt(amountAtomic) <= 0n) {
+      throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
+    }
+    // Freeze takes power away from everything that moves money, the plain card
+    // press included: it is checked here and again by the approval endpoints.
+    if (await this.d.approvals.isFrozen(row.userId)) {
+      throw new ApprovalError(423, 'frozen', FROZEN_TEXT);
+    }
+    const payTo = typeof quote.payTo === 'string' && quote.payTo ? quote.payTo : undefined;
     // One press pays once: a second tap while this one is in flight moves nothing.
     if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
       throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
     }
-    const r = await payAgent({ userId: row.userId, url, amountAtomic });
+    const r = await payAgent({
+      userId: row.userId,
+      url,
+      amountAtomic,
+      ...(payTo ? { payTo } : {}),
+    });
     if (r.status !== 'settled') {
       const why = r.reason.slice(0, 120);
       // "Unconfirmed" is not "failed": a payment that may have gone through must

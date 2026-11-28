@@ -9,7 +9,10 @@
 export const CREW_SLUGS = ['penny', 'guard', 'invest', 'mail'] as const;
 export type CrewSlug = (typeof CREW_SLUGS)[number];
 
-export type TrustAsk = { kind: 'badge'; subject: string } | { kind: 'quote' };
+export type TrustAsk =
+  | { kind: 'badge'; subject: string }
+  /** `subject` is the crew member the question named, when it named one. */
+  | { kind: 'quote'; subject?: string };
 
 /** A registry badge id: 21 characters, mixed case, as the Concordium registry issues them. */
 const BADGE_RE = /^[A-Za-z0-9]{21}$/;
@@ -28,7 +31,12 @@ const OWN_MONEY =
 const OWN_PRICE =
   /\b(balance|balances|email|emails|inbox|password|passcode|bill|bills|rent|invoices?|statement|salary|paycheck|transactions?|owe|owed|debt|due|credit card)\b/;
 
-const BADGE_NOUN = /\b(badge|badges|passport|registry|agent card|on-?chain|concordium)\b/;
+/** Nouns that are only ever a badge question. */
+const BADGE_NOUN = /\b(badge|badges|passport|agent card)\b/;
+/** Words that name the trust topic and also come up in ordinary questions, so they
+ * only route to a badge check when trust vocabulary or a crew name is present:
+ * "is the registry up" and "what is concordium?" are not badge lookups. */
+const TRUST_TOPIC = /\b(registry|on[-\s]?chain|concordium)\b/;
 /** Vocabulary that only makes sense as a question about trust. */
 const LEGIT =
   /\b(legit|legitimate|real|genuine|trustworthy|trusted|verified|scam|fake|reputation)\b/;
@@ -66,20 +74,23 @@ export function trustAsk(raw: string): TrustAsk | null {
 
   const named = crewName(text);
 
-  if (BADGE_NOUN.test(text)) return { kind: 'badge', subject: named ?? 'penny' };
+  if (BADGE_NOUN.test(text) && !OWN_MONEY.test(text)) {
+    return { kind: 'badge', subject: named ?? 'penny' };
+  }
 
   // A price question routes only when it is about another agent's service. "what
   // does the price of near do" belongs to the model, not to a payment card.
   const aboutService = named || /\b(agents?|services?|x402|endpoints?|api)\b/.test(text);
   if (aboutService && !OWN_PRICE.test(text) && (PRICE.test(text) || /\bhow much\b/.test(text))) {
-    return { kind: 'quote' };
+    return { kind: 'quote', ...(named ? { subject: named } : {}) };
   }
 
   // What is left is an identity question, and it needs trust vocabulary on top of
   // whoever it is about. "penny, show my balance" and "check my mail" are ordinary
   // asks about the person's own things and belong to the model, not to a badge.
   const aboutAgent = Boolean(named) || /\bagents?\b/.test(text);
-  const trustQuestion = LEGIT.test(text) || VERIFY.test(text) || WHO.test(text);
+  const trustQuestion =
+    LEGIT.test(text) || VERIFY.test(text) || WHO.test(text) || TRUST_TOPIC.test(text);
   if (aboutAgent && trustQuestion && !OWN_MONEY.test(text)) {
     return { kind: 'badge', subject: named ?? 'penny' };
   }

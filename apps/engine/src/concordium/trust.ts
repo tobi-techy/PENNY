@@ -67,7 +67,7 @@ export class TrustSurface {
   async answer(userId: string, space: SpaceRef, ask: TrustAsk): Promise<string> {
     try {
       return ask.kind === 'quote'
-        ? await this.quote(userId, space)
+        ? await this.quote(userId, space, ask.subject)
         : await this.badge(userId, space, ask.subject);
     } catch (e) {
       this.d.log.warn({ err: (e as Error).name, kind: ask.kind }, 'trust card failed');
@@ -226,11 +226,17 @@ export class TrustSurface {
   }
 
   /** What the peer agent charges, with a button that actually pays it. */
-  private async quote(userId: string, space: SpaceRef): Promise<string> {
+  private async quote(userId: string, space: SpaceRef, subject?: string): Promise<string> {
     const x = this.d.x402;
     if (!x) return "i can't read another agent's price on this engine: it isn't set up.";
-    const q = await x.quote(x.serviceUrl);
     const label = serviceLabel(x.serviceUrl);
+    // This build reads one agent's price, the one behind X402_SERVICE_URL. A
+    // question that names a different member of the crew gets that answer
+    // instead of the wrong agent's price on a card with a pay button.
+    if (subject && !label.toLowerCase().includes(subject)) {
+      return `i can only read ${label}'s price from here, and that isn't ${subject}. ask ${label} directly for its own price.`;
+    }
+    const q = await x.quote(x.serviceUrl);
     if (!q.ok) return `i couldn't get a price from ${label}: ${q.error}`;
 
     if (!q.needsPayment) {

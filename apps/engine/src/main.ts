@@ -26,6 +26,7 @@ import { FakeMessaging, type MessagingPort } from './ports/messaging.ts';
 import { RealChain } from './ports/real-chain.ts';
 import { SpectrumMessaging } from './ports/spectrum.ts';
 import { DemoRepo } from './repo/demo.ts';
+import { payBootProblems } from './x402/config.ts';
 import { X402Payer } from './x402/payer.ts';
 
 const env = loadEnv();
@@ -187,6 +188,21 @@ const x402 =
 // setting reaches the person as one sentence, and nothing is spent.
 const repoRoot = join(import.meta.dir, '..', '..', '..');
 const inRepo = (p: string): string => (isAbsolute(p) ? p : join(repoRoot, p));
+
+// X402_PAY=1 is what lets a card press move CCD, so a build that has it set is
+// checked before it serves anything: same pattern as the mainnet gate above.
+// Every problem names the line to change, and a seller that is down is not one.
+if (env.X402_PAY === '1') {
+  const problems = await payBootProblems(env, {
+    resolve: inRepo,
+    present: (key) => (process.env[key] ?? '') !== '',
+  });
+  if (problems.length) {
+    log.fatal({ problems }, 'x402 pay boot refused');
+    process.exit(1);
+  }
+}
+
 const x402MaxAtomic = ccdToAtomic(env.X402_MAX_CCD);
 const payer = new X402Payer({
   scriptPath: inRepo(env.X402_PAY_SCRIPT),
@@ -201,7 +217,7 @@ const payer = new X402Payer({
   cwd: repoRoot,
   log,
 });
-const x402Pay = (input: { url: string; amountAtomic: string }) => payer.pay(input);
+const x402Pay = (input: { url: string; amountAtomic: string; payTo?: string }) => payer.pay(input);
 
 // /demo: demo accounts are never created on chain, so the decorator answers the
 // "is this key on this account" read from enrollment and refuses to broadcast.

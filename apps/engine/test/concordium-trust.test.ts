@@ -107,7 +107,7 @@ let payResult: PayOutcome = {
   txHash: TX,
   explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
 };
-let paid: { userId: string; url: string; amountAtomic: string }[] = [];
+let paid: { userId: string; url: string; amountAtomic: string; payTo?: string }[] = [];
 
 const payAgent: PayAgent = async (input) => {
   paid.push(input);
@@ -227,10 +227,28 @@ describe('reading the question before the model sees it', () => {
   });
 
   test('a price for another agent is a quote, the market is not', () => {
-    expect(trustAsk('what does guard charge?')).toEqual({ kind: 'quote' });
+    // The crew member the question named travels with the ask: one build reads one
+    // service's price, and naming a different agent must not price the wrong one.
+    expect(trustAsk('what does guard charge?')).toEqual({ kind: 'quote', subject: 'guard' });
     expect(trustAsk('how much does the review agent cost?')).toEqual({ kind: 'quote' });
     expect(trustAsk('what is the price of near?')).toBeNull();
     expect(trustAsk('what does eth cost today')).toBeNull();
+  });
+
+  test('a question that only mentions concordium or the registry is not a badge lookup', () => {
+    // These were badge cards: the word concordium routed a general question to a
+    // registry read and answered something nobody asked.
+    expect(trustAsk('what is concordium?')).toBeNull();
+    expect(trustAsk('is concordium down?')).toBeNull();
+    expect(trustAsk('what does concordium charge?')).toBeNull();
+    expect(trustAsk('is the registry up')).toBeNull();
+    expect(trustAsk('how much do i owe guard?')).toBeNull();
+    // With a crew name and trust vocabulary it is a badge check again.
+    expect(trustAsk("is guard's registry entry valid?")).toEqual({
+      kind: 'badge',
+      subject: 'guard',
+    });
+    expect(trustAsk('is penny on chain?')).toEqual({ kind: 'badge', subject: 'penny' });
   });
 
   test('money and mail questions are not badge questions', () => {
@@ -393,7 +411,11 @@ describe('the quote card: the press is what pays', () => {
 
     const res = await press(token, 'pay_agent');
     expect(res.status).toBe(200);
-    expect(paid).toEqual([{ userId: u.userId, url: SERVICE, amountAtomic: '250000' }]);
+    // The press hands the payer the payee the card showed, so a settlement to any
+    // other account is never reported as this payment.
+    expect(paid).toEqual([
+      { userId: u.userId, url: SERVICE, amountAtomic: '250000', payTo: OWNER },
+    ]);
 
     const row = await cardOf(token);
     expect(row.state).toBe('done');
@@ -525,6 +547,14 @@ describe('the thread answers before the model is asked', () => {
     expect(t.messaging.texts.at(-1)?.text ?? '').toContain('0.25 CCD');
   });
 
+  test("a price question about another agent is not answered with this build's price", async () => {
+    await handleInbound(inboundDeps(surface()), inbound('how much does invest charge?'));
+    const text = t.messaging.texts.at(-1)?.text ?? '';
+    expect(text).toContain('can only read guard/review');
+    expect(text).toContain('invest');
+    expect(text).not.toContain('tap approve on the card');
+  });
+
   test('a message that is not a trust question still reaches the model', async () => {
     const before = chatCalls();
     await handleInbound(
@@ -545,5 +575,23 @@ describe('the thread answers before the model is asked', () => {
     broken.answer = original;
     expect(t.messaging.texts.at(-1)?.text ?? '').toContain("couldn't look that up");
     expect(t.messaging.cards.length).toBe(cardsBefore);
+  });
+});
+
+describe('a frozen account cannot press the quote card into a payment', () => {
+  test('freeze stops the press itself, before the payer runs', async () => {
+    await handleInbound(inboundDeps(surface()), inbound('what does guard charge?'));
+    const token = lastToken();
+    paid = [];
+    await t.engine.services.approvals.freeze(u.userId);
+    try {
+      const res = await press(token, 'pay_agent');
+      expect(res.status).toBe(423);
+      const body = (await res.json()) as { error?: string; message?: string };
+      expect(JSON.stringify(body)).toContain('frozen');
+      expect(paid).toEqual([]);
+    } finally {
+      await t.engine.services.approvals.unfreeze(u.userId);
+    }
   });
 });
