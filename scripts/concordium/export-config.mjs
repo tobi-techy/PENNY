@@ -30,12 +30,18 @@ const agents = ORDER.filter((slug) => state.agents?.[slug]?.badge).map((slug) =>
     },
   };
   if (agent.externalReference) {
-    const sameNamespace = state.cis8?.namespace === agent.externalReference.namespace;
+    // The NEAR account is the binding's own subject, so it is only carried over
+    // when all three parts of the external key match: a same-namespace key that
+    // is a different public key is a different binding.
+    const sameBinding =
+      state.cis8?.namespace === agent.externalReference.namespace &&
+      state.cis8?.keyType === agent.externalReference.keyType &&
+      state.cis8?.publicKeyHex === agent.externalReference.publicKeyHex;
     base.externalReference = {
       namespace: agent.externalReference.namespace,
       keyType: agent.externalReference.keyType,
       publicKeyHex: agent.externalReference.publicKeyHex,
-      ...(sameNamespace && state.cis8?.nearAccount ? { nearAccount: state.cis8.nearAccount } : {}),
+      ...(sameBinding && state.cis8?.nearAccount ? { nearAccount: state.cis8.nearAccount } : {}),
       txHash: agent.externalReference.txHash,
       explorer: `https://ccdexplorer.io/testnet/transaction/${agent.externalReference.txHash}`,
     };

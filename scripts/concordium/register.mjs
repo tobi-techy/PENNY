@@ -352,12 +352,15 @@ async function deployCredential(state, seed, signingKey) {
   const signature = await sdk.signCredentialTransaction(cdt, signingKey);
   const payload = sdk.serializeCredentialDeploymentPayload([signature], cdt);
   const credId = cdt.unsignedCdi.values?.credId ?? cdt.unsignedCdi.credId;
-  state.address = sdk.AccountAddress.toBase58(sdk.getAccountAddress(credId));
-  saveState(state);
-  log('account (precomputed):', state.address);
-  state.credTx = sdk.TransactionHash.toHexString(
+  const address = sdk.AccountAddress.toBase58(sdk.getAccountAddress(credId));
+  log('account (precomputed):', address);
+  // Recorded only once the deployment is actually sent: a saved address with no
+  // credential behind it reads as a funded account on the next run.
+  const credTx = sdk.TransactionHash.toHexString(
     await client.sendCredentialDeploymentTransaction(payload, expiry),
   );
+  state.address = address;
+  state.credTx = credTx;
   saveState(state);
   log('credential deployment sent', state.credTx, EXPLORER(state.credTx));
   const { json } = await finalize(state.credTx, 'cred');
@@ -533,13 +536,25 @@ async function registerAgent(state, signer, slug, account = state.address) {
   if (agent.registerTx) {
     log('resuming register', agent.registerTx);
     const { json } = await finalize(agent.registerTx, `register-${slug}`);
-    assertOk(json, 'register');
-    agent.tokenIdHex = extractTokenId(json);
-    agent.tokenId = String(Buffer.from(agent.tokenIdHex, 'hex').readBigUInt64LE(0));
-    agent.badge = badgeFor(REGISTRY, agent.tokenIdHex);
-    saveState(state);
-    log('token id', agent.tokenId, 'badge', agent.badge);
-    return agent;
+    try {
+      assertOk(json, 'register');
+    } catch (e) {
+      // A rejected transaction never becomes valid, so a saved hash kept here
+      // would make every later run wait on it and throw the same way. Clear it
+      // and fall through to a fresh submission.
+      log('the saved registration did not land:', e.message);
+      log('clearing it and submitting a new register');
+      delete agent.registerTx;
+      saveState(state);
+    }
+    if (agent.registerTx) {
+      agent.tokenIdHex = extractTokenId(json);
+      agent.tokenId = String(Buffer.from(agent.tokenIdHex, 'hex').readBigUInt64LE(0));
+      agent.badge = badgeFor(REGISTRY, agent.tokenIdHex);
+      saveState(state);
+      log('token id', agent.tokenId, 'badge', agent.badge);
+      return agent;
+    }
   }
 
   const built = await mcpTool('build_register', {
@@ -677,14 +692,17 @@ async function pinAgent(state, signer, slug, cardUrl, account = state.address) {
     },
   };
   const hash = await sendTx(tx, signer);
-  agent.cardUrl = cardUrl;
-  agent.cardSha = cardSha;
+  // Only the hash is recorded before finalisation: the card URL and hash are what
+  // the config claims the chain anchors, so they are written once it does.
   agent.pinTx = hash;
   saveState(state);
   log('setAgentURI sent', hash, EXPLORER(hash));
   log('card sha256', cardSha);
   const { json } = await finalize(hash, `pin-${slug}`);
   assertOk(json, 'setAgentURI');
+  agent.cardUrl = cardUrl;
+  agent.cardSha = cardSha;
+  saveState(state);
   return agent;
 }
 

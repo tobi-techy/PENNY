@@ -3,7 +3,7 @@
 Network: testnet (`ccd:4221332d34e1694168c2a0c0b3fd0f27`)
 Owner account: `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`
 Contracts: CIS-8004 `<12802,0>`, CIS-8 `<12801,0>`
-Checked: 2026-11-28T20:04:02.750Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
+Checked: 2026-11-28T20:07:34.159Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
 
 ## Badges
 
@@ -170,9 +170,12 @@ with the new `CONCORDIUM_CARD_BASE_URL`, re-pin, and redeploy:
 ```bash
 CONCORDIUM_CARD_BASE_URL=https://penny-passport.vercel.app \
   node scripts/concordium/build-cards.mjs penny guard invest mail
-bun run concordium:export
-cd apps/engine/public-static && vercel --yes --prod
 node scripts/concordium/register.mjs pin penny https://penny-passport.vercel.app/agents/penny/agent-card.json
 # repeat pin for guard, invest, and mail
+# the pin is what records the anchored URL and hash, so export after it:
+node scripts/concordium/export-config.mjs
+bun run concordium:export
+# subshell: the deploy needs that working directory, the commands after it do not
+(cd apps/engine/public-static && vercel --yes --prod)
 ```
 

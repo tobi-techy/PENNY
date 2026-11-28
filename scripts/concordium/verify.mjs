@@ -186,7 +186,14 @@ async function auditBinding(config) {
   return { present: true, ok: issues.length === 0, issues, rows, registration };
 }
 
-const binding = await auditBinding(config);
+let binding;
+try {
+  binding = await auditBinding(config);
+} catch (e) {
+  // A registry that cannot answer the binding question is a failed check, not a
+  // crashed verifier: the proof still writes, and says which call broke.
+  binding = { present: true, ok: false, issues: [`binding audit failed: ${e.message}`], rows: [] };
+}
 if (binding.present && !binding.ok) allOk = false;
 console.log(`${binding.ok ? 'PASS' : 'FAIL'} cis8 binding`);
 for (const issue of binding.issues) console.log(`     cis8: ${issue}`);
@@ -631,10 +638,13 @@ with the new \`CONCORDIUM_CARD_BASE_URL\`, re-pin, and redeploy:
 \`\`\`bash
 CONCORDIUM_CARD_BASE_URL=https://penny-passport.vercel.app \\
   node scripts/concordium/build-cards.mjs penny guard invest mail
-bun run concordium:export
-cd apps/engine/public-static && vercel --yes --prod
 node scripts/concordium/register.mjs pin penny https://penny-passport.vercel.app/agents/penny/agent-card.json
 # repeat pin for guard, invest, and mail
+# the pin is what records the anchored URL and hash, so export after it:
+node scripts/concordium/export-config.mjs
+bun run concordium:export
+# subshell: the deploy needs that working directory, the commands after it do not
+(cd apps/engine/public-static && vercel --yes --prod)
 \`\`\`
 
 ${failures ? `## Failures\n\n${failures}\n` : ''}`;
