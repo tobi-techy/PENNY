@@ -276,6 +276,12 @@ export class CardActions {
     const parsed = PayAgentPlan.safeParse(plan);
     if (!parsed.success) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
     const paying = parsed.data;
+    // A card that is already paying refuses at the door. The checks below write
+    // to the card before the press claims it, so a second tap during the child's
+    // run could replace a live payment's lines with "Paid: nothing".
+    if (row.state !== 'ready') {
+      throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
+    }
     // Freeze takes power away from everything that moves money, the plain card
     // press included: it is checked here and again by the approval endpoints.
     if (await this.d.approvals.isFrozen(row.userId)) {

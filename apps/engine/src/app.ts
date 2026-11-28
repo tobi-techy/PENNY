@@ -77,6 +77,8 @@ export type EngineDeps = {
   x402?: {
     quote: (url: string) => Promise<import('./brain/x402.ts').ServiceQuote>;
     serviceUrl: string;
+    /** The most this build will send in one payment, shown on the card. */
+    ceilingAtomic?: string;
   };
   /**
    * Pays a quoted x402 price from the approve press. Absent when the payer is

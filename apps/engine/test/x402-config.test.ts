@@ -146,36 +146,22 @@ describe('x402 pay: a boot that can spend is checked before it serves anything',
     expect(problems[0]).toContain('X402_PAY_SCRIPT');
   });
 
-  test('a credential without the account it belongs to is refused', async () => {
+  test('a credential above 0 is refused, because the payer signs with credential 0 only', async () => {
+    // `services/x402/src/shared.mjs` `loadSigner` calls
+    // `getAccountSigningKey(0, 0, 0)`, so the child signs with the seed's
+    // credential-0 key whatever credential it is handed. A build on another
+    // credential would name one account and sign for another.
     const { env, deps } = build({ X402_PAYER_CREDENTIAL: '1' });
     const problems = await payBootProblems(env, { ...deps, quote: quote('500000') });
 
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('X402_PAYER_ACCOUNT');
+    expect(problems[0]).toContain('X402_PAYER_CREDENTIAL is 1');
+    expect(problems[0]).toContain('credential 0');
   });
 
-  test('an account without a credential is refused', async () => {
+  test('a payer account named explicitly boots, since it signs on credential 0', async () => {
     const { env, deps } = build({ X402_PAYER_ACCOUNT: '3ewJpdm' });
-    const problems = await payBootProblems(env, {
-      resolve: deps.resolve,
-      present: (key) => key === 'X402_PAYER_ACCOUNT',
-      quote: quote('500000'),
-    });
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('X402_PAYER_CREDENTIAL');
-  });
-
-  test('a funded payer on another credential boots without complaint', async () => {
-    // The payer script derives its key from the credential index, so a payer
-    // funded on credential 1 with its account named is a working setting.
-    const { env, deps, present } = build({
-      X402_PAYER_CREDENTIAL: '1',
-      X402_PAYER_ACCOUNT: '3ewJpdm',
-    });
-    present.add('X402_PAYER_ACCOUNT');
-    present.add('X402_PAYER_CREDENTIAL');
-    const problems = await payBootProblems(env, { ...deps, quote: quote('500000') });
-    expect(problems).toEqual([]);
+    expect(await payBootProblems(env, { ...deps, quote: quote('500000') })).toEqual([]);
   });
 
   test('a ceiling that is not an amount of CCD is refused', async () => {

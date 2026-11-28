@@ -343,16 +343,18 @@ describe('x402 payer: a build that may not spend never signs', () => {
     });
   }
 
-  test('a funded payer on another credential pays from it', async () => {
-    // The child derives its key from the credential it is given, so a payer
-    // funded on credential 1 is a working payer, not a mistake to refuse.
+  test('a credential above 0 is refused before the child runs', async () => {
+    // The child signs with the seed's credential-0 key whatever it is handed
+    // (`services/x402/src/shared.mjs` `loadSigner`), so any other index would
+    // name one account and sign for another.
     const f = fakeSpawn({ stdout: SETTLED_LINES });
     const d = deps({ spawn: f.spawnFn, credential: '1' });
     const r = await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
 
-    expect(r.status).toBe('settled');
-    expect(f.calls).toHaveLength(1);
-    expect(f.calls[0]?.env.PENNY_X402_PAYER_CREDENTIAL).toBe('1');
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toContain('credential 0');
+    expect(f.calls).toHaveLength(0);
   });
 
   test('a credential that is not a number is refused before the child runs', async () => {

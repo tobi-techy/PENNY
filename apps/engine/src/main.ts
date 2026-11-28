@@ -176,10 +176,16 @@ const concordium =
       })
     : undefined;
 
-// Price checks for the quote card.
+// Price checks for the quote card. The ceiling rides along so the card can say
+// what this build will send before anyone presses it, not only when it refuses.
+const x402MaxAtomic = ccdToAtomic(env.X402_MAX_CCD);
 const x402 =
   env.X402_QUOTE === 'on'
-    ? { quote: (url: string) => quoteService(url), serviceUrl: env.X402_SERVICE_URL }
+    ? {
+        quote: (url: string) => quoteService(url),
+        serviceUrl: env.X402_SERVICE_URL,
+        ...(x402MaxAtomic ? { ceilingAtomic: x402MaxAtomic } : {}),
+      }
     : undefined;
 
 // Paying happens in Node (`services/x402`), spawned only by the approve press on
@@ -203,7 +209,6 @@ if (env.X402_PAY === '1') {
   }
 }
 
-const x402MaxAtomic = ccdToAtomic(env.X402_MAX_CCD);
 const payer = new X402Payer({
   scriptPath: inRepo(env.X402_PAY_SCRIPT),
   ...(env.X402_PAYER_SEED_PATH ? { seedPath: inRepo(env.X402_PAYER_SEED_PATH) } : {}),

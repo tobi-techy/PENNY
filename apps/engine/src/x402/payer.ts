@@ -140,7 +140,8 @@ export const PAYER_ENV: readonly PayerSetting[] = [
     setting: 'X402_PAYER_CREDENTIAL',
     child: 'PENNY_X402_PAYER_CREDENTIAL',
     whenUnset: '0',
-    whenWrong: 'paying another agent needs X402_PAYER_CREDENTIAL set to a credential number',
+    whenWrong:
+      'paying another agent needs X402_PAYER_CREDENTIAL=0: the payer script signs with credential 0 only',
   },
   {
     setting: 'X402_MAX_CCD',
@@ -368,8 +369,8 @@ export class X402Payer {
     if (!existsSync(this.d.scriptPath)) {
       return 'paying another agent needs the payer script at X402_PAY_SCRIPT, which is not there';
     }
-    if (!/^\d+$/.test(this.d.credential)) {
-      return 'paying another agent needs X402_PAYER_CREDENTIAL set to a credential number';
+    if (this.d.credential !== '0') {
+      return 'paying another agent needs X402_PAYER_CREDENTIAL=0: the payer script signs with credential 0 only';
     }
     if (!/^\d+$/.test(this.d.maxAtomic) || BigInt(this.d.maxAtomic) <= 0n) {
       return 'paying another agent needs X402_MAX_CCD set to a positive amount';

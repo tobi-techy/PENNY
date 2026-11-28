@@ -128,8 +128,8 @@ const engineClient = {
 let t: TestEngine;
 let u: Awaited<ReturnType<typeof enrolledUser>>;
 let chatCalls: () => number;
-/** What the payer would answer on the next press. */
-let payResult: PayOutcome = {
+/** What the payer would answer on the next press; a promise holds one in flight. */
+let payResult: PayOutcome | Promise<PayOutcome> = {
   status: 'settled',
   price: '0.25',
   payee: OWNER,
@@ -556,6 +556,35 @@ describe('the quote card: the press is what pays', () => {
     const again = await press(token, 'pay_agent');
     expect([404, 409]).toContain(again.status);
     expect(paid).toHaveLength(1);
+  });
+
+  test('a second press while the first is flying is refused and leaves the card alone', async () => {
+    paid = [];
+    let release: (o: PayOutcome) => void = () => {};
+    payResult = new Promise<PayOutcome>((resolve) => {
+      release = resolve;
+    });
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    const first = press(token, 'pay_agent');
+    // The press has claimed the card, so a second tap must not reach the checks
+    // that write to it: those would put "Paid: nothing" on a live payment.
+    const second = await press(token, 'pay_agent');
+    expect(second.status).toBe(409);
+    expect((await cardOf(token)).state).toBe('approving');
+    expect(paid).toHaveLength(1);
+
+    release({
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    });
+    expect((await first).status).toBe(200);
+    const row = await cardOf(token);
+    expect(row.state).toBe('done');
+    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
   });
 
   test('a seller that moves its payee after the card is drawn is not paid', async () => {
