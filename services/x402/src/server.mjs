@@ -22,7 +22,7 @@ import { decodePaymentSignatureHeader, HTTPFacilitatorClient } from '@x402/core/
 import { paymentMiddlewareFromConfig } from '@x402/hono';
 import { Hono } from 'hono';
 import { mcpTool, readBadge } from './registry.mjs';
-import { CAIP2, log, NETWORK, readRegistryConfig } from './shared.mjs';
+import { CAIP2, log, logFailure, NETWORK, readRegistryConfig } from './shared.mjs';
 
 const PORT = Number(process.env.PENNY_X402_PORT ?? 4020);
 const FACILITATOR_URL = process.env.PENNY_X402_FACILITATOR_URL ?? 'http://localhost:4021';
@@ -135,7 +135,7 @@ const gate = async (c, next) => {
     const payment = decodePaymentSignatureHeader(header);
     payer = payment?.payload?.sender ?? payment?.payload?.signedTransaction?.header?.sender;
   } catch (e) {
-    log('could not read the paying account:', e.message);
+    logFailure('could not read the paying account', e);
     return c.json({ error: 'unreadable_payment' }, 400);
   }
   if (!payer) return c.json({ error: 'no_payer' }, 400);

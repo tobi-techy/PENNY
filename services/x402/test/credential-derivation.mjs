@@ -60,3 +60,41 @@ test('the service signer takes its credential from PENNY_X402_PAYER_CREDENTIAL',
   assert.equal(await loadedBy(1), 1);
   rmSync(dir, { recursive: true, force: true });
 });
+
+// PENNY_X402_PAYER is how a run points at a payer we did not provision. It is also
+// the payer's own claim about which account it signs with, so it cannot answer the
+// facilitator's sponsor-control check: that check asks what this process's
+// credential controls, and a variable anyone can set is not evidence of it.
+test('the sponsor check derives its address from the credential, not the payer override', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'penny-x402-sponsor-'));
+  const seedFile = join(dir, 'seed.txt');
+  writeFileSync(seedFile, `${SEED}\n`);
+  const override = '4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe';
+  const before = {
+    seed: process.env.PENNY_CONCORDIUM_SEED,
+    payer: process.env.PENNY_X402_PAYER,
+    credential: process.env.PENNY_X402_PAYER_CREDENTIAL,
+  };
+  process.env.PENNY_CONCORDIUM_SEED = seedFile;
+  process.env.PENNY_X402_PAYER = override;
+  // Credential 0, so the override branch is the one this test is about.
+  process.env.PENNY_X402_PAYER_CREDENTIAL = '0';
+  try {
+    const mod = await import('../src/shared.mjs?sponsor');
+    assert.equal(mod.accountForCredential(0).source, 'PENNY_X402_PAYER');
+
+    const checked = mod.accountForCredential(0, { allowOverride: false });
+    assert.notEqual(checked.source, 'PENNY_X402_PAYER');
+    assert.notEqual(checked.address, override);
+  } finally {
+    for (const [key, value] of [
+      ['PENNY_CONCORDIUM_SEED', before.seed],
+      ['PENNY_X402_PAYER', before.payer],
+      ['PENNY_X402_PAYER_CREDENTIAL', before.credential],
+    ]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

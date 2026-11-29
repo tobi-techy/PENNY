@@ -40,6 +40,7 @@ import {
   GRPC,
   loadSigner,
   log,
+  logFailure,
   NETWORK,
   readRegistryConfig,
 } from './shared.mjs';
@@ -59,7 +60,12 @@ const { signer: accountSigner, credential } = await loadSigner();
 // The facilitator sponsors with the credential this process signs with, so a
 // mismatch here would submit an unsigned transfer and fail after the payer had
 // already committed to it. Fail at startup instead.
-const controlled = accountForCredential(credential).address;
+//
+// No PENNY_X402_PAYER override: that variable is the payer's own claim about which
+// account it signs with, and this check exists to prove what *this* credential
+// controls. With the override in this path, anyone who could set it could name an
+// arbitrary sponsor and pass.
+const controlled = accountForCredential(credential, { allowOverride: false }).address;
 if (controlled !== sponsor) {
   throw new Error(
     `sponsor ${sponsor} is not the account credential ${credential} controls (${controlled}); ` +
@@ -90,7 +96,7 @@ facilitator.onAfterSettle(async ({ result }) => {
   log('settled', result.transaction ?? '(no hash)', result.payer ?? '');
 });
 facilitator.onSettleFailure(async ({ error }) => {
-  log('settle failed:', error.message);
+  logFailure('settle failed', error);
 });
 facilitator.onAfterVerify(async ({ result }) => {
   if (!result.isValid) log('verify rejected:', result.invalidReason ?? 'unspecified');
@@ -123,7 +129,7 @@ async function checkIssued(body) {
   try {
     accepts = await fetchPublished(PAID_RESOURCE);
   } catch (e) {
-    log('cannot read published terms:', e.message, '— refusing');
+    logFailure('cannot read published terms, refusing to sponsor', e);
     return { ok: false, reason: 'published_terms_unavailable', published: [] };
   }
   const match = matchIssued(body.paymentRequirements, accepts);
@@ -155,7 +161,7 @@ app.post('/verify', async (c) => {
   try {
     return c.json(await facilitator.verify(body.paymentPayload, body.paymentRequirements));
   } catch (e) {
-    log('verify threw:', e.message);
+    logFailure('verify threw', e);
     return c.json({ isValid: false, invalidReason: 'facilitator_error', error: e.message }, 500);
   }
 });
@@ -172,7 +178,7 @@ app.post('/settle', async (c) => {
   try {
     return c.json(await facilitator.settle(body.paymentPayload, body.paymentRequirements));
   } catch (e) {
-    log('settle threw:', e.message);
+    logFailure('settle threw', e);
     return c.json({ success: false, errorReason: 'facilitator_error', error: e.message }, 500);
   }
 });

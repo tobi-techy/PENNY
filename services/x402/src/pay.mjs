@@ -162,6 +162,9 @@ if (result.amountAtomic != null && exceedsCap(result.amountAtomic, MAX_PER_PAYME
   process.exit(2);
 }
 
+// The quote's first requirement only: `accepts` can offer several, and the scheme
+// signs the first it can pay after filtering to its scheme and network, which need
+// not be `[0]`. The gate below re-checks every candidate before anything signs.
 if (result.payee && result.payee === payer.address) {
   result.error =
     'payer_is_payee: the account signing the payment is the account being paid, so this run would move no CCD';
@@ -189,7 +192,7 @@ const verifiedFetch = gatedFetch(
     badgeByPayee.set(target.account, badge);
     return badge;
   },
-  { network, expectPayee: EXPECT_PAYEE },
+  { network, expectPayee: EXPECT_PAYEE, payerAddress: payer.address },
 );
 
 const payFetch = wrapFetchWithPaymentFromConfig(verifiedFetch, {

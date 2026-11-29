@@ -78,9 +78,15 @@ export const CREDENTIAL = readCredential();
  * that the address is not derivable from the seed alone (it needs the identity
  * object), so it comes from the public account facts. PENNY_X402_PAYER overrides
  * either, which is how a run points at a payer we did not provision.
+ *
+ * `allowOverride: false` is for the one caller that needs an answer about the
+ * credential itself rather than about the payer: the facilitator's sponsor check.
+ * An override is the payer's own claim about which account it signs with, so
+ * letting it answer there would let whoever sets the variable name any sponsor as
+ * the account this credential controls.
  */
-export function accountForCredential(credential = CREDENTIAL) {
-  const override = process.env.PENNY_X402_PAYER;
+export function accountForCredential(credential = CREDENTIAL, { allowOverride = true } = {}) {
+  const override = allowOverride ? process.env.PENNY_X402_PAYER : undefined;
   if (credential === CREDENTIAL && override) {
     return { address: override, source: 'PENNY_X402_PAYER' };
   }
@@ -94,7 +100,10 @@ export function accountForCredential(credential = CREDENTIAL) {
     return { address: readRegistryConfig().ownerAccount, source: 'config/concordium-agents.json' };
   }
   throw new Error(
-    `credential ${credential} has no known account; set PENNY_X402_PAYER or run the provisioning script`,
+    `credential ${credential} has no known account; ` +
+      (allowOverride
+        ? 'set PENNY_X402_PAYER or run the provisioning script'
+        : 'run the provisioning script for this credential'),
   );
 }
 
@@ -121,6 +130,4 @@ export function loadSigner() {
   });
 }
 
-export function log(...args) {
-  console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...args);
-}
+export { log, logFailure } from './log.mjs';
