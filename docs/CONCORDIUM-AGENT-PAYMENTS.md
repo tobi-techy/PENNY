@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **built, and it settles.** Two real x402 payments on Concordium testnet by two paths — `pay.mjs` called directly, and the engine's approve press — each a 0.5 CCD transfer from a badged payer to Guard's registry wallet, fees sponsored by a self-hosted facilitator, with balances read back from chain before and after the `pay.mjs` run (the press has its hash and its card, not its own balance table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
+Status: **built, and it settles.** The badged payer has made thirteen payments to Guard's registry wallet on Concordium testnet as of 29 Nov 2026 — every one a 0.5 CCD transfer with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator — by two paths: `pay.mjs` called directly, and the engine's approve press. Three of those thirteen are cited below by hash, because only three have a run record behind them; the other ten are counted from the account and not claimed as individual runs. Balances were read back from chain before and after the `pay.mjs` run (the press has its hash and its card, not its own balance table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
@@ -157,23 +157,32 @@ Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https:
 
 The sponsor and the payer are two **accounts** of one identity, so they are not two parties. What is separate is the seller: `payTo` is whatever the registry says Guard's `agentWallet` is, and this state directory holds no key for it.
 
-### What is proven: two settlements, two paths
+### What is proven: two paths, thirteen settlements
 
-Settlement is not blocked, and it does not rest on one run. It reached testnet twice
-on 28 Nov, by two different paths, both finalized.
+Settlement is not blocked, and it does not rest on one run. The payer account `4NmiXhD…` shows
+thirteen finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
+`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, at block heights 51417859 through 51427904,
+between 19:32 on 28 Nov and 01:07 on 29 Nov 2026, and in all thirteen the sender's cost was `0` and a
+sponsor paid the network fee. They arrived by two paths. Three of them are cited here, because three
+have a run record behind them:
 
 | Path | Transaction | What drove it |
 | --- | --- | --- |
 | `pay.mjs` called against the live seller, no engine in the loop | [`d46d701a…`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837) | the buyer child directly: 402, badge read, sponsored transfer |
 | The engine's Guard approve card, drawn and pressed (the engine change came in #28) | [`2f264730…`](https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f) | the press route spawning that same buyer child against the same live seller |
+| The press run again from the payer-credential branch, `c77ac83`, through the same route and harness | [`89dcee13…`](https://ccdexplorer.io/testnet/transaction/89dcee13c55652df673027287854c2cbf8e3ec01101e892763ed420dbc2c678b) | the press route with the guard that refuses a credential which does not control the payer account |
 
-Both transferred 500,000 atomic CCD to the registry's `agentWallet`
-`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, both from the payer credential
-`4NmiXhD…`, in both the sender's cost was `0` and the sponsor `3YYMAmbz…` paid the
-network fee (`5373126` and `5380604` atomic CCD respectively, from each transaction's
-finalized summary). The press record is `guardPress` in
-`docs/x402-settlement-evidence.json`, written from that run and carried forward
-untouched by `settle-evidence.mjs`, because nothing in the repo reproduces the press.
+All three transferred 500,000 atomic CCD to the registry's `agentWallet`
+`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, all three from the payer credential
+`4NmiXhD…`, in all three the sender's cost was `0` and the sponsor `3YYMAmbz…` paid the
+network fee (`5373126`, `5380604` and `5421060` atomic CCD respectively, from each
+transaction's finalized summary). The press record is `guardPress` in
+`docs/x402-settlement-evidence.json`, written from that run on 28 Nov and carried
+forward untouched by `settle-evidence.mjs`. The harness that drove it is now
+`apps/engine/scripts/x402-live-press.ts`, where it moved from
+`apps/engine/test/x402-live-press.test.ts` at `ddad443`, so the press can be run again
+from a checkout with the payer seed and the funded credential; the record stays as that
+first run wrote it.
 
 `2f264730…` proves the press route reaches settlement; it has no balance table of its
 own, so the measured movement comes from the `pay.mjs` run. There,
@@ -186,6 +195,12 @@ own, so the measured movement comes from the `pay.mjs` run. There,
 | Guard's registry wallet | 19779914010 | 19780414010 | 19780414010 | +500000 |
 | sponsor (credential 0) | 19973124820 | 19967751694 | 19967751694 | −5373126 |
 | unbadged control (credential 2) | 20000000000 | 20000000000 | 20000000000 | 0 |
+
+That table is the `pay.mjs` run of 28 Nov and nothing wider. Both accounts have moved
+since: as of 29 Nov 2026 the payer reads `19958185591` and Guard's wallet `19783914010`,
+each exactly `3500000` atomic CCD from the figures above. Read it as one run's
+before-and-after, not as the account's history; `docs/x402-settlement-evidence.json`
+carries the same 28 Nov snapshot.
 
 The transaction's own finalized summary isolates the fee: the sender's cost is `0` and the sponsor is charged `5373126` atomic CCD, which is exactly the sponsor's balance change. So the payer's balance fell by the price and not a unit more, and the sponsor's fall is a network fee, not a payment. The fee being larger than the price is a testnet energy-price fact, not a design choice; the sponsor is faucet-funded and the payer never needs CCD for gas.
 
