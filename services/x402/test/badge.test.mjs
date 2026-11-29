@@ -163,6 +163,25 @@ test('an account read admits on per-agent flags, not on a count that is not a nu
   }
 });
 
+test('an entry that still reads badge_valid under a revoked status is not admitted', () => {
+  // The registry can answer with an agent whose flag lags its status. The buyer's
+  // gate is the last check on the address actually being signed for, so it reads
+  // the same verdict the engine does: revoked, inactive and unknown all fail.
+  const claims = [
+    { token_id: 1560, badge_valid: true, status: 'Revoked' },
+    { token_id: 1560, badge_valid: true, checks: { status_active: false } },
+    { token_id: 1560, badge_valid: true, checks: { on_chain_agent_found: false } },
+  ];
+  for (const agent of claims) {
+    const raw = { account: PAYER, agent_count: 1, summary: { valid: 1 }, agents: [agent] };
+    const state = badgeState(raw, { subject: { account: PAYER } });
+    assert.equal(state.valid, false, JSON.stringify(agent));
+    assert.equal(state.badge, null, JSON.stringify(agent));
+  }
+  const ok = badgeState(BADGED_ACCOUNT, { subject: { account: PAYER } });
+  assert.equal(ok.valid, true);
+});
+
 test('the recorded account reads keep their verdict with the count ignored', () => {
   assert.equal(badgeState(BADGED_ACCOUNT, { subject: { account: PAYER } }).valid, true);
   const control = badgeState(UNBADGED_ACCOUNT, { subject: { account: UNBADGED_ACCOUNT.account } });

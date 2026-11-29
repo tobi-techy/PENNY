@@ -533,8 +533,18 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
   });
 
   test('no settlement header is unknown, never "paid nothing"', async () => {
+    // The engine always spawns the child with `--json`, where the notes go to stderr:
+    // this is the whole of what a signed request answered without a receipt emits.
     const f = fakeSpawn({
-      stdout: '[12:00:02] no settlement header\n{"error":"bad url"}\n',
+      stdout: `${JSON.stringify({
+        ok: true,
+        httpStatus: 200,
+        settled: null,
+        unknown: true,
+        transaction: null,
+        error:
+          'payment outcome unknown: the seller answered HTTP 200 with no settlement header after the payment was signed',
+      })}\n`,
       code: 1,
     });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
@@ -544,7 +554,7 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
 
     expect(r.status).toBe('unknown');
     if (r.status !== 'unknown') throw new Error('unreachable');
-    expect(r.reason).toContain('no settlement');
+    expect(r.reason).toContain('no settlement header after the payment was signed');
   });
 
   test('a payer that named its account and then died is unknown, with its last line', async () => {

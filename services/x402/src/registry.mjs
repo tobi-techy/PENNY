@@ -64,6 +64,18 @@ export function agentOf(raw) {
 }
 
 /**
+ * The same collapse the engine applies to a registry check, kept here because this
+ * tree cannot import from `packages/concordium`. A revoked or inactive agent, or one
+ * the chain has none of, is not verified whatever its `badge_valid` flag says.
+ */
+function verdictOf(check) {
+  const status = typeof check?.status === 'string' ? check.status.toLowerCase() : '';
+  if (status === 'revoked' || check?.checks?.status_active === false) return 'revoked';
+  if (check?.checks?.on_chain_agent_found === false) return 'unknown';
+  return check?.badge_valid === true ? 'verified' : 'invalid';
+}
+
+/**
  * Map a registry answer to the shared envelope. Pure, so the mapping is testable
  * against a recorded response without a network.
  *
@@ -77,12 +89,14 @@ export function badgeState(
   const accountRead = Array.isArray(raw?.agents);
   const checks = raw?.checks ?? {};
   const agents = accountRead ? raw.agents : [];
-  const validAgents = agents.filter((a) => a?.badge_valid === true);
-  // Admission comes from the per-agent flags alone. `summary.valid` and
+  const validAgents = agents.filter((a) => verdictOf(a) === 'verified');
+  // Admission comes from the per-agent checks alone. `summary.valid` and
   // `valid_count` are counts this reader does not recompute, and `Number(true)`
   // and `Number(['x'])` are both 1: an answer carrying no badged agent would
-  // otherwise open the seller gate.
-  const valid = accountRead ? validAgents.length > 0 : raw?.badge_valid === true;
+  // otherwise open the seller gate. The flag alone is not enough either: an entry
+  // can carry `badge_valid: true` while its on-chain status is revoked, and this is
+  // the last gate on the address the buyer actually signs for.
+  const valid = accountRead ? validAgents.length > 0 : verdictOf(raw) === 'verified';
   const firstValid = validAgents[0] ?? (accountRead ? null : raw);
   const badge = accountRead
     ? (firstValid?.token_address ?? null)

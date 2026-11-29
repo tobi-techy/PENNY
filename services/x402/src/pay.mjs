@@ -280,6 +280,14 @@ if (settlementHeader) {
   note(
     `settled: ${result.settled ? 'yes' : 'no'}${result.transaction ? ` tx ${result.transaction}` : ''}`,
   );
+} else if (signed) {
+  // The signed request was answered without saying what happened to it. A 200 with
+  // no receipt is not a payment that failed: reporting `settled: false` here is what
+  // makes a parent draw "paid nothing, try again" over a payment that may be out.
+  result.settled = null;
+  result.unknown = true;
+  result.error = `payment outcome unknown: the seller answered HTTP ${response.status} with no settlement header after the payment was signed`;
+  note(result.error);
 } else {
   note('no settlement header');
   if (!response.ok) result.error = result.error ?? body.slice(0, 300);
