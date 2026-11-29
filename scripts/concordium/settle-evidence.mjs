@@ -133,9 +133,51 @@ async function chainEntry(address, hash) {
   const res = await fetch(`${PROXY}/v0/accTransactions/${address}?limit=20&order=descending`);
   if (!res.ok) throw new Error(`chain read for ${address} answered HTTP ${res.status}`);
   const body = await res.json();
-  const entry = body.transactions?.find((t) => t.transactionHash === hash);
+  if (!Array.isArray(body?.transactions)) {
+    throw new Error(`chain read for ${address} carried no transaction list`);
+  }
+  const entry = body.transactions.find(
+    (t) => typeof t?.transactionHash === 'string' && t.transactionHash === hash,
+  );
   if (!entry) throw new Error(`${hash} is not among ${address}'s newest transactions`);
+  if (typeof entry.blockHash !== 'string' || entry.details?.transferAmount == null) {
+    throw new Error(`${hash} is present for ${address} but not as a finalized transfer`);
+  }
   return entry;
+}
+
+/**
+ * The capture is operator input, so every field the record is built from is checked
+ * here: a capture missing its checkout or its badge would otherwise write a provenance
+ * hole into the evidence file.
+ */
+function assertCapture(capture) {
+  const fail = (what) => {
+    throw new Error(`capture is not a press capture: ${what} is missing or malformed`);
+  };
+  const isString = (v) => typeof v === 'string' && v.trim() !== '';
+  if (typeof capture !== 'object' || capture === null) fail('the object');
+  for (const key of ['ranAt', 'checkout', 'base', 'whyFix']) if (!isString(capture[key])) fail(key);
+  for (const key of ['checkout', 'base']) {
+    if (!/^[0-9a-f]{40}$/.test(capture[key])) fail(`${key} (not a commit sha)`);
+  }
+  if (Number.isNaN(Date.parse(capture.ranAt))) fail('ranAt (not a timestamp)');
+  if (!Number.isInteger(capture.exitCode)) fail('exitCode');
+  if (!isString(capture.badge?.token) || !isString(capture.badge?.state)) {
+    fail('badge.token or badge.state');
+  }
+  if (!isString(capture.badge?.wallet)) fail('badge.wallet');
+  if (!Array.isArray(capture.lines) || !capture.lines.every((l) => typeof l === 'string')) {
+    fail('lines');
+  }
+}
+
+/** "0.5 CCD" -> 500000n, and null for anything else, so a paid line cannot be skipped. */
+function ccdToAtomic(line) {
+  const match = /^([0-9]+(?:\.[0-9]{1,6})?) CCD$/.exec(line.trim());
+  if (!match) return null;
+  const [whole, fraction = ''] = match[1].split('.');
+  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, '0'));
 }
 
 /**
@@ -146,9 +188,14 @@ async function chainEntry(address, hash) {
  * here pays and no other record is touched. The file keeps every key it already has,
  * which matters because a re-capture of the settlement would restate a press that was
  * reported at a different block.
+ *
+ * Write, then format: `bunx biome format --write docs/x402-settlement-evidence.json`.
+ * JSON.stringify expands short arrays that the repo's formatter inlines, and the CI
+ * check job runs that formatter.
  */
 async function recordMainPress(capturePath) {
   const capture = JSON.parse(readFileSync(capturePath, 'utf8'));
+  assertCapture(capture);
   const printed = (prefix) =>
     capture.lines
       .find((line) => line.startsWith(prefix))
@@ -178,6 +225,10 @@ async function recordMainPress(capturePath) {
     energyCost: fromPayer.energy != null ? String(fromPayer.energy) : null,
   };
 
+  const paidLine = printed('card paid line:');
+  const paidAtomic = ccdToAtomic(paidLine);
+  const chainAmount = /^[0-9]+$/.test(status.amount ?? '') ? BigInt(status.amount) : null;
+
   const balancesAfter = await readAll();
   const record = {
     what: `The approve press on the shipped tree: ${capture.checkout} (main ${capture.base} plus the signer-shape fix that press depends on). apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the engine spawned services/x402/src/pay.mjs, which read the payee's badge, signed a sponsored transfer and settled.`,
@@ -202,7 +253,8 @@ async function recordMainPress(capturePath) {
     payeeBadge: capture.badge,
     card: {
       result: printed('card result:'),
-      paid: printed('card paid line:'),
+      paid: paidLine,
+      paidAtomic: paidAtomic === null ? null : String(paidAtomic),
       settlement,
       states: ['ready', 'approving', 'done'],
       statesSource:
@@ -220,7 +272,11 @@ async function recordMainPress(capturePath) {
     paidTheSellerItQuoted: status.to === health.payTo,
     sponsorPaidTheFee:
       status.sponsor === sponsor && BigInt(status.sponsorCost ?? 0) > 0n && status.cost === '0',
-    cardMatchesChain: printed('card settlement:') === settlement,
+    cardMatchesChain:
+      paidAtomic !== null &&
+      chainAmount !== null &&
+      paidAtomic === chainAmount &&
+      pressOutcome?.payee === status.to,
     payeeHasTheTransaction: fromPayee !== null,
     pressSucceeded: capture.exitCode === 0 && pressOutcome?.status === 'settled',
   };

@@ -227,7 +227,7 @@
       "origin": "http://localhost:4020",
       "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
       "priceAtomic": "500000",
-      "readAt": "2026-11-29T02:26:13.842Z",
+      "readAt": "2026-11-29T02:38:30.457Z",
       "note": "read from the running seller while the press record was assembled; the transfer below names the same payee"
     },
     "payeeBadge": {
@@ -240,6 +240,7 @@
     "card": {
       "result": "Paid the other agent | settled.",
       "paid": "0.5 CCD",
+      "paidAtomic": "500000",
       "settlement": "e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213",
       "states": ["ready", "approving", "done"],
       "statesSource": "ready, approving, done come from the press handler and the card repository (apps/engine/src/cards/actions.ts); this run proves the last of them, because the harness asserts row.state === \"done\" and the printed result line is the done title. The mid-press state is not printed by any surface."
