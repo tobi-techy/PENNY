@@ -141,7 +141,7 @@ export const PAYER_ENV: readonly PayerSetting[] = [
     child: 'PENNY_X402_PAYER_CREDENTIAL',
     whenUnset: '0',
     whenWrong:
-      'paying another agent needs X402_PAYER_CREDENTIAL=0: the payer script signs with credential 0 only',
+      'paying another agent needs X402_PAYER_CREDENTIAL set to a credential index the seed can sign for',
   },
   {
     setting: 'X402_MAX_CCD',
@@ -206,6 +206,9 @@ const TIMEOUT_MS = 120_000;
 /** Caps on child output, so a chatty failure cannot fill memory. */
 const OUTPUT_CAP = 200_000;
 
+/** An error's own line: `Error:`, `TypeError:`, or `Error [ERR_MODULE_NOT_FOUND]:`. */
+const ERROR_LINE = /^\w*Error(?: \[[A-Z0-9_]+\])?:/;
+
 function tail(text: string, max = 300): string {
   const line = text
     .split('\n')
@@ -213,6 +216,38 @@ function tail(text: string, max = 300): string {
     .filter(Boolean)
     .at(-1);
   return (line ?? '').slice(0, max);
+}
+
+/**
+ * Whether the child got as far as naming the account it would sign as. It prints
+ * that line before it fetches anything, so a child that died without it never
+ * reached the chain: no quote was asked for, nothing was signed. Those notes go
+ * to stderr whenever the child runs in its `--json` mode, which is how the engine
+ * always spawns it, so both streams have to be inspected.
+ */
+function namedPayer(text: string): boolean {
+  for (const raw of text.split('\n')) {
+    const line = STAMP.exec(raw.trim())?.[1]?.trim();
+    if (line && /^(payer|paying as)\s+\S/.test(line)) return true;
+  }
+  return false;
+}
+
+/**
+ * The child's own sentence from stderr. Node prints a `file:///…/pay.mjs:112` source
+ * pointer and the offending line above an uncaught throw, and neither is the
+ * reason, so the error line wins when there is one.
+ */
+function complaintOf(stderr: string): string | null {
+  const lines = stderr
+    .split('\n')
+    .map((raw) => raw.trim())
+    .filter((line) => line && !line.startsWith('at ') && !/^\^+$/.test(line));
+  const line =
+    lines.find((l) => ERROR_LINE.test(l)) ??
+    lines.find((l) => !/^file:\/\/\S+:\d+(?::\d+)?$/.test(l));
+  if (!line) return null;
+  return line.replace(ERROR_LINE, '').trim().slice(0, 300);
 }
 
 function pickString(o: Record<string, unknown>, keys: string[]): string | null {
@@ -409,8 +444,8 @@ export class X402Payer {
     if (!existsSync(this.d.scriptPath)) {
       return 'paying another agent needs the payer script at X402_PAY_SCRIPT, which is not there';
     }
-    if (this.d.credential !== '0') {
-      return 'paying another agent needs X402_PAYER_CREDENTIAL=0: the payer script signs with credential 0 only';
+    if (!/^\d+$/.test(this.d.credential)) {
+      return `paying another agent needs X402_PAYER_CREDENTIAL set to a credential index, and "${this.d.credential}" is not one`;
     }
     if (!/^\d+$/.test(this.d.maxAtomic) || BigInt(this.d.maxAtomic) <= 0n) {
       return 'paying another agent needs X402_MAX_CCD set to a positive amount';
@@ -530,6 +565,19 @@ export class X402Payer {
     }
 
     if (!report) {
+      // A child that died before naming the account it signs as never got as far
+      // as a signature, so this is a refusal with its own reason. The usual one
+      // is a credential whose account the seed cannot resolve.
+      if (!namedPayer(run.stdout) && !namedPayer(run.stderr)) {
+        this.d.log.info({ code: run.code }, 'x402 payer refused before it named a payer');
+        return {
+          status: 'refused',
+          reason:
+            complaintOf(run.stderr) ||
+            detail ||
+            `the payer stopped before it named the account it would sign as (exit ${run.code ?? 'unknown'})`,
+        };
+      }
       this.d.log.info({ code: run.code, settled: 'none' }, 'x402 payer reported nothing');
       return {
         status: 'unknown',

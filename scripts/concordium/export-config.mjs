@@ -2,7 +2,7 @@
 // Export the public Concordium facts for the crew. No seeds, no keys.
 // Reads .concordium/state.json (gitignored) and writes config/concordium-agents.json.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const STATE_FILE = join(process.cwd(), '.concordium', 'state.json');
@@ -49,10 +49,17 @@ const agents = ORDER.filter((slug) => state.agents?.[slug]?.badge).map((slug) =>
   return base;
 });
 
+// Where the cards and passport pages are hosted is deployment state, not chain
+// state: nothing in .concordium/state.json records it, so a rebuild that only knew
+// the chain would drop the host this file already names and leave the card URLs
+// pointing at nothing. Carry it over from the file being replaced.
+const previous = existsSync(OUT_FILE) ? JSON.parse(readFileSync(OUT_FILE, 'utf8')) : null;
+
 const config = {
   network: 'testnet',
   chainId: `ccd:${state.chainId}`,
   ownerAccount: state.address,
+  ...(previous?.passport ? { passport: previous.passport } : {}),
   contracts: { cis8004: '12802.0', cis8: '12801.0' },
   ...(state.cis8
     ? {

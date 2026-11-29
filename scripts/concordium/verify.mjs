@@ -648,6 +648,8 @@ node scripts/concordium/export-config.mjs
 bun run concordium:export
 # subshell: the deploy needs that working directory, the commands after it do not
 (cd apps/engine/public-static && vercel --yes --prod)
+# the proof re-reads the chain, so it runs last and records the evidence this run anchored
+node scripts/concordium/verify.mjs
 \`\`\`
 
 ${failures ? `## Failures\n\n${failures}\n` : ''}`;

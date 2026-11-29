@@ -4,8 +4,8 @@
  * `X402_PAY=1` is the one setting that lets a press on a quote card move CCD
  * without a signed action, so it is refused unless the whole build is set up for
  * it: a live build (`DRY_RUN=0`), the testnet the payer signs on, a seed file that
- * exists, credential 0 (the only one the payer script signs with), and a ceiling
- * at or above the price the seller publishes. Every message names the line to change.
+ * exists, and a ceiling at or above the price the seller publishes. Every message
+ * names the line to change.
  *
  * A seller that cannot be reached is not a boot problem: the press fails closed
  * on its own, and a host that has not started the seller yet still boots.
@@ -138,16 +138,6 @@ export async function payBootProblems(e: PayBootEnv, d: PayBootDeps): Promise<st
   }
   if (!isFile(d.resolve(e.X402_PAY_SCRIPT))) {
     problems.push(`X402_PAY_SCRIPT is ${e.X402_PAY_SCRIPT}, and there is no file there`);
-  }
-
-  // `services/x402/src/shared.mjs` `loadSigner` derives its key at credential 0
-  // and nowhere else, whatever it is handed. A build told to sign on another
-  // credential would name one account and sign for another, so it is refused
-  // here rather than at the chain.
-  if (e.X402_PAYER_CREDENTIAL !== '0') {
-    problems.push(
-      `X402_PAYER_CREDENTIAL is ${e.X402_PAYER_CREDENTIAL}, and the payer script signs with credential 0 only: set X402_PAYER_CREDENTIAL=0`,
-    );
   }
 
   const ceiling = ccdToAtomic(e.X402_MAX_CCD);
