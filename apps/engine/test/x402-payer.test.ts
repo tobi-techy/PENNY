@@ -469,7 +469,7 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     // sentence after the code is the only part worth putting on a card.
     const f = fakeSpawn({
       stderr:
-        'node:internal/modules/esm/resolve:265\n    throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n    ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package \'@concordium/common-sdk\' imported from /srv/pay.mjs\n    at packageResolve (node:internal/modules/esm/resolve:265:9)\n',
+        "node:internal/modules/esm/resolve:265\n    throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n    ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package '@concordium/common-sdk' imported from /srv/pay.mjs\n    at packageResolve (node:internal/modules/esm/resolve:265:9)\n",
       code: 1,
     });
     const r = await new X402Payer(deps({ spawn: f.spawnFn, credential: '1' })).pay({
