@@ -886,6 +886,36 @@ describe('the quote card: the press is what pays', () => {
     expect(paid).toEqual([]);
   });
 
+  test('an entry that says badge_valid under a revoked status is not payable', async () => {
+    paid = [];
+    // The registry can hand back one agent whose flag still reads true while its
+    // status says revoked. The verdict is what decides, so no card to press is drawn.
+    const revoked = { ...(record(PENNY_BADGE) as object), status: 'Revoked', badgeValid: true };
+    const client = {
+      async verifyOwner(account: string) {
+        return {
+          verdict: 'verified',
+          badge: '',
+          network: 'testnet',
+          checkedAt: '2026-11-28T00:00:00.000Z',
+          check: record(PENNY_BADGE),
+          account,
+          agents: [revoked],
+          validCount: 1,
+          invalidCount: 0,
+        };
+      },
+    } as unknown as ConcordiumClient;
+
+    const reply = await surface({ client }).answer(u.userId, u.space, { kind: 'quote' });
+    expect(reply).toContain("won't pay");
+    const row = await cardOf(lastToken());
+    expect(row.payload?.x402Plan).toBeUndefined();
+    expect(row.buttons.some((b) => b.id === 'pay_agent')).toBe(false);
+    expect(copyOf(row)).toContain('no valid badge of its own');
+    expect(paid).toEqual([]);
+  });
+
   test('a price that went stale cannot be pressed into a payment', async () => {
     paid = [];
     await t.engine.services.cards.send({
@@ -977,6 +1007,21 @@ describe('the thread answers before the model is asked', () => {
     const row = await cardOf(lastToken());
     expect(row.buttons.some((b) => b.id === 'pay_agent')).toBe(true);
     expect(t.messaging.texts.at(-1)?.text ?? '').toContain('0.25 CCD');
+  });
+
+  test('a redelivered message sends one payable card, not two', async () => {
+    paid = [];
+    const s = surface();
+    const evt = inbound('what does guard charge?');
+    const cards = () => t.messaging.links.length + t.messaging.cards.length;
+    const before = cards();
+    await handleInbound(inboundDeps(s), evt);
+    expect(cards()).toBe(before + 1);
+    // The same message again, as a webhook redelivery after a later step failed:
+    // the card is already out, so nothing new is offered to pay.
+    await handleInbound(inboundDeps(s), evt);
+    expect(cards()).toBe(before + 1);
+    expect(paid).toEqual([]);
   });
 
   test("a price question about another agent is not answered with this build's price", async () => {

@@ -69,17 +69,48 @@ function priceLine(amountCcd: string, asset: string): string {
 }
 
 export class TrustSurface {
+  /**
+   * message id -> the line already answered for it, in memory only. A message
+   * that is redelivered after a later step failed would otherwise put a second
+   * payable card in the thread, so the answer for one message is sent once.
+   */
+  private answered = new Map<string, string>();
+
   constructor(private readonly d: TrustDeps) {}
 
-  /** Answers one trust question: sends the card, returns the line for the thread. */
-  async answer(userId: string, space: SpaceRef, ask: TrustAsk): Promise<string> {
+  /**
+   * Answers one trust question: sends the card, returns the line for the thread.
+   * With a message id, a redelivery of that message gets the first answer back
+   * without a second card.
+   */
+  async answer(
+    userId: string,
+    space: SpaceRef,
+    ask: TrustAsk,
+    messageId?: string,
+  ): Promise<string> {
+    const key = messageId ? `${userId}:${messageId}` : null;
+    const already = key ? this.answered.get(key) : undefined;
+    if (already !== undefined) return already;
+    let line: string;
     try {
-      return ask.kind === 'quote'
-        ? await this.quote(userId, space, ask.subject)
-        : await this.badge(userId, space, ask.subject);
+      line =
+        ask.kind === 'quote'
+          ? await this.quote(userId, space, ask.subject)
+          : await this.badge(userId, space, ask.subject);
     } catch (e) {
       this.d.log.warn({ err: (e as Error).name, kind: ask.kind }, 'trust card failed');
       return "i couldn't look that up just now. try again in a moment.";
+    }
+    if (key) this.remember(key, line);
+    return line;
+  }
+
+  private remember(key: string, line: string) {
+    this.answered.set(key, line);
+    if (this.answered.size > 5_000) {
+      const oldest = this.answered.keys().next().value;
+      if (oldest) this.answered.delete(oldest);
     }
   }
 

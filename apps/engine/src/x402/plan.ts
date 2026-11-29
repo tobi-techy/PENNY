@@ -7,7 +7,7 @@
  * time, from the registry, and a badge that is not valid now stops the payment
  * before the payer is ever started.
  */
-import type { BadgeCheck, ConcordiumClient } from '@penny/concordium';
+import { type BadgeCheck, type ConcordiumClient, verdictOf } from '@penny/concordium';
 import { z } from 'zod';
 import { atomicToCcd } from '../brain/x402.ts';
 import { isAccountAddress } from '../concordium/intents.ts';
@@ -105,7 +105,9 @@ export async function readPayeeBadge(
   if (!isAccountAddress(payee)) return noRead('that is not a Concordium account address');
   try {
     const r = await client.verifyOwner(payee);
-    const valid = r.agents.filter((a) => a.badgeValid === true);
+    // The verdict, not the raw flag: an entry can carry `badgeValid: true` and
+    // still be revoked on chain, and a revoked badge is not one to pay behind.
+    const valid = r.agents.filter((a) => verdictOf(a) === 'verified');
     const first = valid[0];
     if (first) {
       const agent = matchAgent(first, known);

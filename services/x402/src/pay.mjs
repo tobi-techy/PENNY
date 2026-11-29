@@ -238,6 +238,19 @@ let response;
 try {
   response = await payFetch(url);
 } catch (e) {
+  // The signed case comes first because the gate wraps the fetch the scheme uses,
+  // so it also sees the answer to the request that carries the signature: a payee
+  // refused there was refused after the payment went out, and a refusal would claim
+  // nothing was sent. Only a refusal before the first signature is a refusal.
+  if (signed) {
+    if (e instanceof PayeeRefused) result.payeeBadge = e.badge ? publicBadge(e.badge) : null;
+    result.settled = null;
+    result.unknown = true;
+    result.error = `payment outcome unknown: the request failed after the payment was signed (${e.message})`;
+    note('settled: unknown', `the payment was signed and the request failed (${e.message})`);
+    emit(result, 1);
+    process.exit(1);
+  }
   if (e instanceof PayeeRefused) {
     result.payeeBadge = e.badge ? publicBadge(e.badge) : null;
     result.error = e.message;
@@ -245,14 +258,6 @@ try {
     const code = e.reason === 'payee_changed' ? 3 : 2;
     emit(result, code);
     process.exit(code);
-  }
-  if (signed) {
-    result.settled = null;
-    result.unknown = true;
-    result.error = `payment outcome unknown: the request failed after the payment was signed (${e.message})`;
-    note('settled: unknown', `the payment was signed and the request failed (${e.message})`);
-    emit(result, 1);
-    process.exit(1);
   }
   result.error = `payment failed: ${e.message}`;
   emit(result, 1);
@@ -301,11 +306,10 @@ if (result.transaction) {
     result.amountAtomic = transfer.amount;
     result.payee = transfer.to;
   } else {
-    // No receipt, no paid amount and no paid account. Leaving the quote in these
-    // fields reports a price the chain never charged, so they stay empty and the
-    // quote is kept beside them under `quoted`.
-    result.amountAtomic = null;
-    result.payee = null;
+    // No transfer in the receipt, so these fields still hold the quote and nothing
+    // paid: a parent reads paid facts only out of `receipt.transfer`, and the card
+    // keeps showing the price the person was asked to pay.
+    note('receipt names no transfer; the price above is the quote, not a payment');
   }
   if (result.receipt.sponsorCost) {
     note(

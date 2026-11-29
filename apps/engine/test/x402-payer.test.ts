@@ -229,7 +229,7 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     // A payer that settles to another account is not this payment.
     const moved = fakeSpawn({
       stdout: SETTLED_STAMPED.replace(
-        'payee: ' + cardPayee,
+        `payee: ${cardPayee}`,
         'payee: 4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM',
       ),
       code: 0,
@@ -431,19 +431,65 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     expect(r.reason).toContain('the request failed after the payment was signed');
   });
 
+  test('a payee refusal stamped after the signature is unknown, not a refusal to retry', async () => {
+    // The gate that refuses a moved payee wraps the fetch the scheme signs with, so
+    // it also sees the answer to the signed request. A refusal there came after the
+    // payment went out, and calling it a refusal would invite a second one; only a
+    // refusal before the first signature (exit 3) is a refusal.
+    const f = fakeSpawn({
+      stdout: `${JSON.stringify({
+        ok: false,
+        settled: null,
+        unknown: true,
+        payeeBadge: null,
+        error:
+          'payment outcome unknown: the request failed after the payment was signed (the seller asks for a different account than the card named)',
+      })}\n`,
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: SETTLED.payee,
+    });
+
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('after the payment was signed');
+  });
+
+  test('the same payee refusal before the signature stays a refusal', async () => {
+    const f = fakeSpawn({
+      stdout: `${JSON.stringify({
+        ok: false,
+        error: 'the seller asks for a different account than the card named',
+      })}\n`,
+      code: 3,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: SETTLED.payee,
+    });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toContain('different account than the card named');
+  });
+
   test('a receipt with no transfer never reports the quoted price as paid', async () => {
     // What pay.mjs prints when the chain read comes back without a transfer: the
-    // quote it read before paying is still in the report and the paid fields are
-    // empty. The card named a payee, so a settlement that cannot name the account
-    // it paid is unconfirmed, not settled at the quoted price.
+    // quote it read before paying stays in the report, because the card the person
+    // pressed shows that price. It is never read as a payment: the card named a
+    // payee, so a settlement that cannot name the account it paid is unconfirmed.
     const f = fakeSpawn({
       stdout: `${JSON.stringify({
         ok: true,
         settled: true,
         transaction: TX,
         explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
-        amountAtomic: null,
-        payee: null,
+        amountAtomic: '250000',
+        payee: SETTLED.payee,
         quoted: { amountAtomic: '250000', payee: SETTLED.payee },
         receipt: { error: 'unavailable' },
       })}\n`,

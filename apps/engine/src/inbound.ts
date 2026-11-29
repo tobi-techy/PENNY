@@ -180,7 +180,7 @@ export async function handleInbound(d: InboundDeps, evt: SpectrumMessagesEvent):
     await d.messaging.startTyping(space);
     let line: string;
     try {
-      line = await d.trust.answer(user.id, space, ask);
+      line = await d.trust.answer(user.id, space, ask, m.id);
     } catch (e) {
       d.log.warn({ userId: user.id, err: (e as Error).name }, 'trust answer failed');
       line = TRUST_FAILED_REPLY;
