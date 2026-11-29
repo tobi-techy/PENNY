@@ -33,16 +33,18 @@ const PAY_CLI = join(REPO, 'services/x402/src/pay.mjs');
 const ACCOUNTS = join(REPO, 'config/concordium-testnet-accounts.json');
 const OUT = join(REPO, 'docs/x402-settlement-evidence.json');
 
-// The press record in this file is not produced here: it comes from a run of the
-// engine's press route on the trust-surface tree. Read it before anything pays, so a
-// file this run cannot parse — conflict markers from a merge included — stops it with
-// nothing spent, and attach it below so a capture never drops the only record it has.
-const carriedPress = (() => {
+// The press records in this file are not produced here: they come from runs of the
+// engine's press route, `guardPress` on the trust-surface tree and `mergedPress` on the
+// merged downstream tree. Read them before anything pays, so a file this run cannot
+// parse — conflict markers from a merge included — stops it with nothing spent, and
+// attach every one below so a capture never drops a record it did not write.
+const carriedPresses = (() => {
   try {
-    return JSON.parse(readFileSync(OUT, 'utf8')).guardPress;
+    const existing = JSON.parse(readFileSync(OUT, 'utf8'));
+    return Object.fromEntries(Object.entries(existing).filter(([key]) => key.endsWith('Press')));
   } catch (e) {
     // A missing file is a first run, which has nothing to carry.
-    if (e.code === 'ENOENT') return undefined;
+    if (e.code === 'ENOENT') return {};
     throw e;
   }
 })();
@@ -221,7 +223,7 @@ evidence.checks.refusalRefused =
 const r = evidence.balances.refusalDelta;
 evidence.checks.refusalMovedNothing = Object.values(r).every((v) => v === '0');
 
-if (carriedPress) evidence.guardPress = carriedPress;
+Object.assign(evidence, carriedPresses);
 
 writeFileSync(OUT, `${JSON.stringify(evidence, null, 2)}\n`);
 console.log(`\nwrote ${OUT}`);

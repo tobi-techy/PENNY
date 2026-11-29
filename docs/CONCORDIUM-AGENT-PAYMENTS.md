@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **built, and it settles.** One real x402 payment on Concordium testnet, paid by an agent, verified by a self-hosted facilitator, gated by a verified badge, with balances read back from chain before and after. The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
+Status: **built, and it settles.** The badged payer has made fourteen payments to Guard's registry wallet on Concordium testnet as of 29 Nov 2026 — every one a 0.5 CCD transfer with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator — by two paths: `pay.mjs` called directly, and the engine's approve press. Three of those fourteen are cited below by hash, because only three have a run record behind them; the other eleven are counted from the account and not claimed as individual runs. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
@@ -12,7 +12,7 @@ Penny currently has two of those three, deeply. Identity is four live badges. Th
 
 That strategic split was deliberate and is still right for the product. Face ID and NEP-366 delegate actions are what make Penny non-custodial, and no hackathon is a good reason to rebuild a working settlement rail. But the split leaves a visible hole against the stated rubric, and x402 appears in the brief three separate times, including as a core requirement: *"pay and get paid on its own."*
 
-This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: one settled payment and one refused buyer, both read from chain state.
+This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: fourteen settled payments and one refused buyer, read from chain state.
 
 ## What actually exists
 
@@ -97,7 +97,7 @@ Each step is independently useful, so a partial build is still worth submitting.
 
 1. **Facilitator, self-hosted.** Done: `services/x402/src/facilitator.mjs`, with a dedicated sponsor account distinct from the payer. It settles a sponsored CCD transfer on testnet.
 2. **One paid endpoint, badge-gated.** Done: `services/x402/src/server.mjs`, `payTo` resolved from the registry, the 402 → pay → 200 loop proven with a chain-read receipt.
-3. **Penny as client.** Done on the trust-surface branch (PR #28): `X402_QUOTE` lets the engine read a peer's price mid-conversation, the quote becomes an approval card, and pressing that card spawns the buyer child in `services/x402`. A spend never leaves the model — it leaves a press.
+3. **Penny as client.** Done in #28: `X402_QUOTE` lets the engine read a peer's price mid-conversation, the quote becomes an approval card, and pressing that card spawns the buyer child in `services/x402`. A spend never leaves the model — it leaves a press.
 4. **Surface it.** `x402Support: true` on the Agent Card (it is currently `false`), the paid endpoint advertised in the card, and the settlement linked from the passport page. ~hours.
 5. **Set a real `agentWallet`.** Not done. `payTo` is the registry's `agentWallet` as recorded, which today is Guard's owner account. Pointing it at a dedicated wallet needs a `setAgentWallet` signed by the account that owns the token, and no seed for Guard's owner account is available to this work.
 
@@ -129,30 +129,69 @@ Built in `services/x402/`, outside the Bun workspace so it can carry `@concordiu
 | Self-hosted facilitator (`src/facilitator.mjs`) | Working: settles, and refuses to start unless the sponsor address is the account its seed actually controls |
 | Badge-gated seller (`src/server.mjs`) | Working: `payTo` resolved from the registry, 403 `verified_badge_required` for an unbadged payer |
 | Paying agent (`src/pay.mjs`) | Working: settles a sponsored transfer and prints one JSON object with a chain-read receipt |
-| Penny engine tool | Working on PR #28 (trust-surface branch), not in this branch: Guard's price is read in the conversation, and a press on the quote card pays — `2f264730…`, see below |
+| Penny engine tool | Working (merged from #28): Guard's price is read in the conversation, and a press on the quote card pays — `2f264730…`, see below |
 | Guard's card `x402Support` | Still `false`. Flipping it needs a re-pin of Guard's card, and Guard's token is owned by an account this state directory cannot sign for |
 
 ### The three accounts
 
 x402's `exact` scheme refuses a run where the sponsor, the payer, or the payee is the same account as another. One verified identity holds three credentials, so the three roles are three real accounts:
 
-| Role | Credential | Address | What it does |
-| --- | --- | --- | --- |
-| Sponsor | 0 | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` | the facilitator's fee payer |
-| Payer | 1 | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` | pays, and owns the buyer agent token |
-| Unbadged control | 2 | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` | funded, holds no agent token: the badge gate must refuse it |
+| Role | Credential | Address | Ed25519 key, credential 0 on chain | What it does |
+| --- | --- | --- | --- | --- |
+| Sponsor | 0 | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` | `bb1b7659…d95842` | the facilitator's fee payer |
+| Payer | 1 | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` | `5d4cde09…e89897c` | pays, and owns the buyer agent token |
+| Unbadged control | 2 | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` | `ba7d2531…e895f38` | funded, holds no agent token: the badge gate must refuse it |
+
+That last column is the one worth re-deriving before a rerun, because the wrong
+credential is the mistake a rerun makes first. The index is not visible in an address,
+and it is checkable end to end without trusting this table: with the seed,
+`ConcordiumHdWallet.fromHex(seed, 'Testnet').getAccountPublicKey(0, 0, n)` gives
+credential `n`'s Ed25519 key, and it must equal the `verifyKey` under `keys['0']` of
+that account's entry in `getAccountInfo`. Read that way on 29 Nov 2026, credential 0
+is the sponsor, credential 1 the payer, credential 2 the control — so a press must be
+told its credential explicitly (`PENNY_X402_PAYER_CREDENTIAL=1` for the buyer child,
+`X402_PAYER_CREDENTIAL=1` on the engine); the default of 0 signs as the fee payer, and
+the facilitator will not sponsor a transfer whose sender is its own sponsor account.
 
 Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https://ccdexplorer.io/testnet/transaction/b063677c79c7d344c5b896ca640818401b4272e2f75f0fd1e2aac49da5b971cd), payer [`dd1588be…`](https://ccdexplorer.io/testnet/transaction/dd1588bec5ed63971d7b909aeeeab85ab749abed13cf9ddbb74f3b0799ab34fd), control [`aaf9a3df…`](https://ccdexplorer.io/testnet/transaction/aaf9a3df4b3a98c64f2fa513acbc35cefc7091a0ade6043b6cedd6ac95c79127).
 
 The sponsor and the payer are two **accounts** of one identity, so they are not two parties. What is separate is the seller: `payTo` is whatever the registry says Guard's `agentWallet` is, and this state directory holds no key for it.
 
-### What is proven
+### What is proven: two paths, fourteen settlements
 
-`GET /guard/review?topic=acme-ltd` answered **200** to the payer after a 402 quote of 500,000 atomic CCD, and the transfer finalized on testnet:
+Settlement is not blocked, and it does not rest on one run. The payer account `4NmiXhD…` shows
+fourteen finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
+`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, at block heights 51417859 through 51428271,
+between 19:32 on 28 Nov and 01:19 on 29 Nov 2026, and in all fourteen the sender's cost was `0` and a
+sponsor paid the network fee. They arrived by two paths. Three of them are cited here, because three
+have a run record behind them:
 
-- transaction: [`d46d701a…`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837)
+| Path | Transaction | What drove it |
+| --- | --- | --- |
+| `pay.mjs` called against the live seller, no engine in the loop | [`d46d701a…`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837) | the buyer child directly: 402, badge read, sponsored transfer |
+| The engine's Guard approve card, drawn and pressed (the engine change came in #28) | [`2f264730…`](https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f) | the press route spawning that same buyer child against the same live seller |
+| The same press again from the merged tree, `cb53766`, after #39's payer-account check landed | [`34f9dbaf…`](https://ccdexplorer.io/testnet/transaction/34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c) | `apps/engine/scripts/x402-live-press.ts` against a facilitator and seller freshly started from that tree, with `X402_PAYER_ACCOUNT` set to the payer and credential 1 declared |
 
-Balances were read over gRPC before and after each leg, so the movement is measured rather than inferred:
+All three transferred 500,000 atomic CCD to the registry's `agentWallet`
+`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, all three from the payer credential
+`4NmiXhD…`, in all three the sender's cost was `0` and the sponsor `3YYMAmbz…` paid the
+network fee (`5373126`, `5380604` and `5421060` atomic CCD respectively, from each
+transaction's finalized summary). Two press records sit in
+`docs/x402-settlement-evidence.json`: `guardPress` for `2f264730…`, written from that run
+on 28 Nov and carried forward untouched by `settle-evidence.mjs`, and `mergedPress` for
+`34f9dbaf…`, written from the merged-tree run on 29 Nov with its receipt, its block
+height and the three balances read back after it. The harness that drove both is now
+`apps/engine/scripts/x402-live-press.ts`, where it moved from
+`apps/engine/test/x402-live-press.test.ts` at `ddad443`, so the press can be run again
+from a checkout with the payer seed and the funded credential. The second of those two
+records is the one a reader should expect to reproduce: it was written from a tree that
+carries the payer-account check, so credential 1 is accepted there rather than refused at
+boot, which is what the first press needed.
+
+`2f264730…` proves the press route reaches settlement; it has no balance table of its
+own, so the measured movement comes from the `pay.mjs` run. There,
+`GET /guard/review?topic=acme-ltd` answered **200** to the payer after a 402 quote of
+500,000 atomic CCD, and balances were read over gRPC before and after each leg:
 
 | account | before | after payment | after refusal | change |
 | --- | --- | --- | --- | --- |
@@ -160,6 +199,13 @@ Balances were read over gRPC before and after each leg, so the movement is measu
 | Guard's registry wallet | 19779914010 | 19780414010 | 19780414010 | +500000 |
 | sponsor (credential 0) | 19973124820 | 19967751694 | 19967751694 | −5373126 |
 | unbadged control (credential 2) | 20000000000 | 20000000000 | 20000000000 | 0 |
+
+That table is the `pay.mjs` run of 28 Nov and nothing wider. Both accounts have moved
+since: after the merged-tree press on 29 Nov the payer reads `19957685591` and Guard's
+wallet `19784414010`, each exactly `4000000` atomic CCD from the after-payment column
+above. Read it as one run's before-and-after, not as the account's history;
+`docs/x402-settlement-evidence.json` carries the 28 Nov snapshot, and
+`mergedPress.balancesAfter` holds the reading taken after that last press.
 
 The transaction's own finalized summary isolates the fee: the sender's cost is `0` and the sponsor is charged `5373126` atomic CCD, which is exactly the sponsor's balance change. So the payer's balance fell by the price and not a unit more, and the sponsor's fall is a network fee, not a payment. The fee being larger than the price is a testnet energy-price fact, not a design choice; the sponsor is faucet-funded and the payer never needs CCD for gas.
 
@@ -169,6 +215,15 @@ The same URL, same seller, same price, then refused the unbadged control account
 - all four balances unchanged to the atomic unit, so the refusal was free
 
 That pair is the claim worth making: the seller takes money from a verified agent and refuses an unverified one, and both outcomes are visible on chain.
+
+### What is still narrower than a reader might assume
+
+- **The buyer in every settlement is ours.** Two credentials of one verified identity, and the sponsor is a third; the seller accepts any badged agent, but nobody outside this work has paid it.
+- **The badge gate is about who is accountable, not who is safe.** It refuses an account with no agent token. A badged stranger is still a stranger: nothing here scores a buyer's intent.
+- **The rotation guard is set by the press, not by an operator.** `pay.mjs` refuses a 402 whose `payTo` differs from the card's address when its caller passes `PENNY_X402_EXPECT_PAYEE`; the engine sets that name on every press from the payee it drew the quote from, so a seller that moves its `payTo` between the card and the press is stopped before anything is signed. It is deliberately not an `X402_*` setting: nothing outside a press chooses it.
+- **The press settlement ran behind a harness.** The quote over HTTP, the registry badge read, the payer child and the transfer were real; the message transport, the database and the unrelated ports were in-memory stand-ins. `guardPress.stoodInFor` and `mergedPress.stoodInFor` in the evidence file name each one.
+- **The card's mid-press state is a live edit, and the demo channel does not carry it.** The approval row is claimed `ready`, then `approving`, then `done`; each change is pushed to the transport as an in-place edit, and the `approving` bubble reads `approving…`. Over `/demo` the port's `editCard` is an empty method, so a `/demo` viewer sees the ready card and then the done card with no `approving` state between them, while a real iMessage thread receives the edit and shows `approving…` in place. Both press logs record the finished card, not the edit sequence, so the state order here is read from the code and from the test that pins it, not from the run's output.
+- **`payTo` is Guard's owner account, not a dedicated wallet**, and Guard's `x402Support` is still `false` because flipping it needs a re-pin this state directory cannot sign for.
 
 ### Reading a badge from either side
 
@@ -327,12 +382,10 @@ so a fresh state directory never inherits a previous proof's sponsor.
 A press on a quote card moves CCD, and the payment itself is signed by the Node buyer
 in `services/x402`. That makes the settings two layers, and both are real.
 
-One scope note, because this branch has only the lower layer. The engine wiring —
-`apps/engine/src/env.ts`, `apps/engine/src/x402/payer.ts` and the press route that
-calls them — is on the `penn-3-trust-surface` branch (PR #28), which this branch does
-not contain. Everything below about what the engine reads and spawns describes that
-branch; everything in `services/x402` is here. Until #28 lands, running the buyer by
-hand uses the `PENNY_` block further down, and nothing in this branch reads `X402_*`.
+Both layers are here: `services/x402` carries the buyer and the seller, and the engine
+wiring — `apps/engine/src/env.ts`, `apps/engine/src/x402/payer.ts` and the press route
+that calls them — arrived with #28. The engine reads `X402_*` and spawns the child with
+the `PENNY_` names; running the buyer by hand uses the `PENNY_` block further down.
 
 That engine reads `X402_*`. Seven lines, and all three switches — `X402_PAY=1`,
 `DRY_RUN=0`, `CONCORDIUM_NETWORK=testnet` — have to agree before a press can sign:
@@ -451,9 +504,8 @@ The parser accepts `amount`, `price` (string or `{amount, asset}`), and the olde
 
 The tool stops at the price on purpose: it is `risk: 'read'` and never signs. Paying starts from the
 quote card it draws — a press on that card is what moves money, and it spawns the same buyer child
-described above. The closing note in `brain/x402.ts` still attributes the block to `sponsor_as_sender`
-and three accounts; that was true on 16 Nov and is false since 28 Nov, when the three credentials
-settled the payments in this document. The design point in that note still stands: a spend goes
-through a card a person presses, never through a tool call the model can make.
+described above. The closing note in `brain/x402.ts` keeps the design point that outlives
+the presses: a spend goes through a card a person presses, never through a tool call the
+model can make.
 
 
