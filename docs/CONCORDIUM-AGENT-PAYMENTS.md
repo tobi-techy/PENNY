@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **built, and it settles.** One real x402 payment on Concordium testnet, paid by an agent, verified by a self-hosted facilitator, gated by a verified badge, with balances read back from chain before and after. The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
+Status: **built, and it settles.** Two real x402 payments on Concordium testnet by two paths — `pay.mjs` called directly, and the engine's approve press — each a 0.5 CCD transfer from a badged payer to Guard's registry wallet, fees sponsored by a self-hosted facilitator, with balances read back from chain before and after the `pay.mjs` run (the press has its hash and its card, not its own balance table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
