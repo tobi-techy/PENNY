@@ -172,9 +172,9 @@ export async function quoteService(
 // cards/actions.ts `payQuoted` when a `pay` button is pressed.
 //
 // Settlement itself is not blocked. Fourteen finalized testnet transfers of
-// 500,000 atomic each have landed on the payer's account (block heights 51417859
-// to 51428271, as of 2026-11-29). Three carry run records and are cited by hash
-// in docs/CONCORDIUM-AGENT-PAYMENTS.md and docs/CONCORDIUM.md; two of those
-// settled with the fee paid by a sponsor distinct from payer and payee:
-// d46d701a..., from `services/x402` paying the endpoint directly, and 2f264730...,
-// from that press.
+// 500,000 atomic each have left the payer's account (block heights 51417859 to
+// 51428271, as of 2026-11-29). Two of them carry run records and a cited hash:
+// d46d701a..., from `services/x402` paying the endpoint directly, cited in
+// docs/CONCORDIUM-AGENT-PAYMENTS.md, and 2f264730..., from that press, cited in
+// that doc and docs/CONCORDIUM.md. Both settled with the fee paid by a sponsor
+// distinct from payer and payee.
