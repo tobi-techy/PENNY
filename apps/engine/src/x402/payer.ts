@@ -230,12 +230,10 @@ function namedPayer(text: string): boolean {
   return false;
 }
 
-/** The child's own sentence from stderr, with the notes and stack frames left out. */
+/** The child's own sentence from stderr, with the stack frames left out. */
 function complaintOf(stderr: string): string | null {
   for (const raw of stderr.split('\n')) {
-    const trimmed = raw.trim();
-    if (STAMP.test(trimmed)) continue;
-    const line = trimmed.replace(/^(?:\w*Error|error):\s*/, '');
+    const line = raw.trim().replace(/^(?:\w*Error|error):\s*/, '');
     if (!line || line.startsWith('at ')) continue;
     return line.slice(0, 300);
   }
