@@ -33,14 +33,13 @@ import {
 import { ExactConcordiumScheme } from '@x402/concordium/exact/facilitator';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { Hono } from 'hono';
+import { log, logFailure } from './log.mjs';
 import { fetchPublished, matchIssued } from './quote.mjs';
 import {
   accountForCredential,
   CAIP2,
   GRPC,
   loadSigner,
-  log,
-  logFailure,
   NETWORK,
   readRegistryConfig,
 } from './shared.mjs';

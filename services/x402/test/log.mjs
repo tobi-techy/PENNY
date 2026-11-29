@@ -74,3 +74,12 @@ test('no service module interpolates a caught error into a log line', () => {
     );
   }
 });
+
+test('shared.mjs stays free of the logger, so pure modules load without pino', () => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '../src');
+  const shared = readFileSync(join(dir, 'shared.mjs'), 'utf8');
+  // `services/x402` is not a root workspace, so the root `bun test` runs on a tree
+  // without these packages installed. A module the tests import for its badge and
+  // network helpers must not reach for pino through a re-export.
+  assert.equal(/from '\.\/log\.mjs'/.test(shared), false);
+});

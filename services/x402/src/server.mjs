@@ -21,8 +21,9 @@ import { ExactConcordiumScheme } from '@x402/concordium/exact/server';
 import { decodePaymentSignatureHeader, HTTPFacilitatorClient } from '@x402/core/http';
 import { paymentMiddlewareFromConfig } from '@x402/hono';
 import { Hono } from 'hono';
+import { log, logFailure } from './log.mjs';
 import { mcpTool, readBadge } from './registry.mjs';
-import { CAIP2, log, logFailure, NETWORK, readRegistryConfig } from './shared.mjs';
+import { CAIP2, NETWORK, readRegistryConfig } from './shared.mjs';
 
 const PORT = Number(process.env.PENNY_X402_PORT ?? 4020);
 const FACILITATOR_URL = process.env.PENNY_X402_FACILITATOR_URL ?? 'http://localhost:4021';

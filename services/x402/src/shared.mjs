@@ -129,5 +129,3 @@ export function loadSigner() {
     return { signer: sdk.buildBasicAccountSigner(keyHex), sdk, credential: CREDENTIAL };
   });
 }
-
-export { log, logFailure } from './log.mjs';
