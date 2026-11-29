@@ -134,7 +134,7 @@ export const PAYER_ENV: readonly PayerSetting[] = [
     child: 'PENNY_X402_PAYER',
     whenUnset: 'absent, so the child pays from the registry owner account',
     whenWrong:
-      'this name is checked in the child against the key the credential derives, and a mismatch is refused before signing, naming the account, and the credential that controls it when the seed has one',
+      'this name is checked in the child against the key the credential derives, and a mismatch is refused before signing, naming the account, and the credential that controls it when one of the first eight credentials on the seed does',
   },
   {
     setting: 'X402_PAYER_CREDENTIAL',
