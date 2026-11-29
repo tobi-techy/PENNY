@@ -206,6 +206,9 @@ const TIMEOUT_MS = 120_000;
 /** Caps on child output, so a chatty failure cannot fill memory. */
 const OUTPUT_CAP = 200_000;
 
+/** An error's own line: `Error:`, `TypeError:`, or `Error [ERR_MODULE_NOT_FOUND]:`. */
+const ERROR_LINE = /^\w*Error(?: \[[A-Z0-9_]+\])?:/;
+
 function tail(text: string, max = 300): string {
   const line = text
     .split('\n')
@@ -241,10 +244,10 @@ function complaintOf(stderr: string): string | null {
     .map((raw) => raw.trim())
     .filter((line) => line && !line.startsWith('at ') && !/^\^+$/.test(line));
   const line =
-    lines.find((l) => /^\w*Error:/.test(l)) ??
+    lines.find((l) => ERROR_LINE.test(l)) ??
     lines.find((l) => !/^file:\/\/\S+:\d+(?::\d+)?$/.test(l));
   if (!line) return null;
-  return line.replace(/^\w*Error:\s*/, '').slice(0, 300);
+  return line.replace(ERROR_LINE, '').trim().slice(0, 300);
 }
 
 function pickString(o: Record<string, unknown>, keys: string[]): string | null {

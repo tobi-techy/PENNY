@@ -464,6 +464,26 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     );
   });
 
+  test('a coded error keeps its sentence when the code sits between the name and the colon', async () => {
+    // Node prints `Error [ERR_MODULE_NOT_FOUND]: …` for a missing package, and the
+    // sentence after the code is the only part worth putting on a card.
+    const f = fakeSpawn({
+      stderr:
+        'node:internal/modules/esm/resolve:265\n    throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n    ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package \'@concordium/common-sdk\' imported from /srv/pay.mjs\n    at packageResolve (node:internal/modules/esm/resolve:265:9)\n',
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn, credential: '1' })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toBe(
+      "Cannot find package '@concordium/common-sdk' imported from /srv/pay.mjs",
+    );
+  });
+
   test('a payer that never finishes is killed and reported as unknown', async () => {
     const f = fakeSpawn({ hang: true });
     const r = await new X402Payer(deps({ spawn: f.spawnFn, timeoutMs: 20 })).pay({
