@@ -28,6 +28,21 @@ export const GRPC = {
   mainnet: 'grpc.mainnet.concordium.software:20000',
 };
 
+/**
+ * The `host:port` this process reads the chain from.
+ *
+ * PENNY_X402_GRPC comes first so a run can point at its own node; the defaults are
+ * only what happens when nobody did. Both callers that read accounts (this tree's
+ * ownership check and the facilitator) go through here, because a validation read
+ * against a node the run did not configure fails for a reason that has nothing to
+ * do with the credential.
+ */
+export function grpcEndpoint(network = NETWORK) {
+  const configured = process.env.PENNY_X402_GRPC ?? GRPC[network];
+  if (!configured) throw new Error(`no gRPC endpoint for network "${network}"`);
+  return configured.replace(/^https?:\/\//, '');
+}
+
 /** The public registry config: owner account, agents, badges, card pins. */
 export function readRegistryConfig() {
   const path = join(REPO, 'config/concordium-agents.json');
@@ -134,9 +149,9 @@ export class PayerAccountMismatch extends Error {
  * *intended*, which is exactly what a wrong PENNY_X402_PAYER contradicts.
  */
 export async function accountKeysOnChain(address, { network = NETWORK } = {}) {
-  const [host, port] = GRPC[network].split(':');
+  const [host, port] = grpcEndpoint(network).split(':');
   const sdk = await import('@concordium/web-sdk');
-  const client = new sdk.ConcordiumGRPCWebClient(`https://${host}`, Number(port), {
+  const client = new sdk.ConcordiumGRPCWebClient(`https://${host}`, Number(port) || 20000, {
     timeout: 15000,
   });
   try {
@@ -196,11 +211,18 @@ export function assertCredentialOwns({
     signsAs && signsAs.address !== address
       ? ` credential ${credential} signs as ${signsAs.address} (${signsAs.source}).`
       : '';
+  // The engine stores only the first 120 characters of this reason on the approval
+  // card, and the card is where a person meets this. So the first clause carries the
+  // address, the index and the setting that fixes it, and everything a shell reader
+  // needs follows.
+  const first = owners.length
+    ? `credential ${credential} does not control ${address} — set X402_PAYER_CREDENTIAL=${owners[0]}.`
+    : `credential ${credential} does not control ${address} — no credential of this seed does.`;
+  const second = owners.length
+    ? ` Running this service directly, the same setting is PENNY_X402_PAYER_CREDENTIAL=${owners[0]}.`
+    : ' PENNY_X402_PAYER_CREDENTIAL picks a credential; it cannot create one.';
   throw new PayerAccountMismatch(
-    `payer_credential_mismatch: ${namedBy} names ${address}, but credential ${credential} of this ` +
-      `seed does not control it — ${controls}.${instead} Nothing was signed: set ` +
-      `PENNY_X402_PAYER_CREDENTIAL=${owners[0] ?? '<the credential that owns it>'} or name the ` +
-      `account credential ${credential} controls.`,
+    `${first} ${namedBy} names that account; ${controls}${instead} Nothing was signed.${second}`,
     { address, credential, owners, signsAs: signsAs?.address ?? null },
   );
 }
@@ -219,8 +241,17 @@ export function assertCredentialOwns({
  *
  * Testnet only. Nothing here is ever logged: callers that need the key pass it
  * straight into a signer and never into a message.
+ *
+ * `allowOverride` decides which account this credential is checked against. The
+ * payer path takes PENNY_X402_PAYER at its word, because that is the account the
+ * run asked to sign as and the check exists to contradict it. The facilitator is
+ * the other case: its own sponsor is what it must match, and the payer's claim has
+ * no business deciding whether a sponsor is valid, so it passes false.
  */
-export async function loadSigner({ readAccountKeys = accountKeysOnChain } = {}) {
+export async function loadSigner({
+  readAccountKeys = accountKeysOnChain,
+  allowOverride = true,
+} = {}) {
   const seedPath = process.env.PENNY_CONCORDIUM_SEED ?? join(REPO, '.concordium/seed.txt');
   if (!existsSync(seedPath)) {
     throw new Error('no Concordium seed; set PENNY_CONCORDIUM_SEED or run the account stage');
@@ -229,7 +260,7 @@ export async function loadSigner({ readAccountKeys = accountKeysOnChain } = {}) 
   const sdk = await import('@concordium/web-sdk');
   const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
   const publicKeyAt = (index) => wallet.getAccountPublicKey(0, 0, index).toString('hex');
-  const account = accountForCredential(CREDENTIAL);
+  const account = accountForCredential(CREDENTIAL, { allowOverride });
   let keysByCredential;
   try {
     keysByCredential = await readAccountKeys(account.address);

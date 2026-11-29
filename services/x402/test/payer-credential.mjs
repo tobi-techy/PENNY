@@ -17,6 +17,7 @@
 // repo-root `bun test` must not collect it.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,6 +96,26 @@ test('a credential that does not own the named account refuses, naming both acco
   assert.match(error.message, /credential 1 of this seed does/);
   assert.match(error.message, /PENNY_X402_PAYER_CREDENTIAL=1/);
   assert.match(error.message, /Nothing was signed/);
+  // The engine stores 120 characters of this reason on the approval card, so the
+  // setting that fixes it has to be inside that window rather than after the
+  // addresses.
+  const onCard = error.message.slice(0, 120);
+  assert.match(onCard, /credential 0 does not control/);
+  assert.match(onCard, new RegExp(PAYER), 'the card keeps the address it refused');
+  assert.match(onCard, /set X402_PAYER_CREDENTIAL=1/);
+});
+
+test('the sponsor path ignores the payer override', async () => {
+  // The facilitator runs credential 0 and sponsors as the owner account. An
+  // inherited PENNY_X402_PAYER names the payer, and used to make that process throw
+  // at startup because the credential was checked against the buyer instead.
+  process.env.PENNY_CONCORDIUM_SEED = seedFile;
+  process.env.PENNY_X402_PAYER_CREDENTIAL = '0';
+  process.env.PENNY_X402_PAYER = PAYER;
+  const mod = await import('../src/shared.mjs?payer=sponsor-path');
+  const signer = await mod.loadSigner({ readAccountKeys: keysOf(0), allowOverride: false });
+  assert.equal(signer.credential, 0);
+  assert.equal(signer.account, SPONSOR);
 });
 
 test('an account no credential of the seed controls says so', async () => {
@@ -105,6 +126,48 @@ test('an account no credential of the seed controls says so', async () => {
   });
   assert.ok(error instanceof mod.PayerAccountMismatch);
   assert.match(error.message, /no credential of this seed does/);
+});
+
+// The ownership read is a chain call, so it has to reach the node this run was
+// configured with. A facilitator pointed at its own node used to fail at startup
+// because this check alone still read the public default.
+test('the ownership read follows the configured endpoint', async () => {
+  const { mod } = await load({ credential: 0, readAccountKeys: keysOf(0) });
+  const before = process.env.PENNY_X402_GRPC;
+  try {
+    delete process.env.PENNY_X402_GRPC;
+    assert.equal(mod.grpcEndpoint(), 'grpc.testnet.concordium.com:20000');
+    process.env.PENNY_X402_GRPC = 'https://node.example:8443';
+    assert.equal(mod.grpcEndpoint(), 'node.example:8443');
+  } finally {
+    if (before === undefined) delete process.env.PENNY_X402_GRPC;
+    else process.env.PENNY_X402_GRPC = before;
+  }
+});
+
+// The facilitator as a process, started the way the demo starts it: credential 0,
+// the owner account as sponsor, and the buyer's address sitting in PENNY_X402_PAYER
+// from the shared env. That combination used to throw before it served anything,
+// because the sponsor key was checked against the buyer's account. The read is
+// pointed at a closed port so the run is offline and the failure is the read: the
+// address in that failure says which account the credential was checked against.
+test('the facilitator starts on the sponsor account with the buyer in the env', () => {
+  const run = spawnSync(process.execPath, ['src/facilitator.mjs'], {
+    cwd: join(import.meta.dirname, '..'),
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: {
+      ...process.env,
+      PENNY_CONCORDIUM_SEED: seedFile,
+      PENNY_X402_PAYER_CREDENTIAL: '0',
+      PENNY_X402_PAYER: PAYER,
+      PENNY_X402_SPONSOR: SPONSOR,
+      PENNY_X402_GRPC: '127.0.0.1:9',
+    },
+  });
+  assert.notEqual(run.status, 0, 'the run has to stop at the unreachable read');
+  assert.match(run.stderr, new RegExp(`cannot check credential 0 against ${SPONSOR}`));
+  assert.doesNotMatch(run.stderr, new RegExp(PAYER), 'the payer override decided the sponsor');
 });
 
 test('an unreadable account fails as a read, not as a signature', async () => {
