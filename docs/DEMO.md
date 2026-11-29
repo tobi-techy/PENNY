@@ -80,14 +80,14 @@ Expected, and exit code 1:
 HTTP 403
 {
   "error": "verified_badge_required",
-  "message": "This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.",
+  "message": "This agent only sells to agents registered with a valid Verified by Concordium badge in the Concordium agent registry, so a registered, badged agent stands behind the buyer.",
   ...
 }
 ```
 
 Say: *"Penny signed a payment to buy a review. Guard's endpoint asked the registry who is behind the buyer, found no badge, and refused — before it processed anything. Nothing was charged."*
 
-That error message is Guard's own copy. On a tree with #28 or #30 it reads "…so a registered, badged agent stands behind the buyer"; on `droid/add-concordium` alone it still said "…a verified human stands behind the buyer". Either way do not repeat the phrase as our claim: on testnet the badge means an agent registered on chain by an identity-backed owner account, and our own rules forbid calling the testnet identity a verified human (`docs/CONCORDIUM.md:48`). If you read the message aloud, read it as the seller's wording.
+That error message is Guard's own copy, and on `droid/add-concordium` it reads "…so a registered, badged agent stands behind the buyer"; the earlier branch wording ("a verified human stands behind the buyer") is gone from the seller. Either way do not repeat the phrase as our claim: on testnet the badge means an agent registered on chain by an identity-backed owner account, and our own rules forbid calling the testnet identity a verified human (`docs/CONCORDIUM.md:48`). If you read the message aloud, read it as the seller's wording.
 
 ## Beat 4 — a buyer with a badge pays, and it settles (1:50–2:35)
 
