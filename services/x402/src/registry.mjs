@@ -78,9 +78,11 @@ export function badgeState(
   const checks = raw?.checks ?? {};
   const agents = accountRead ? raw.agents : [];
   const validAgents = agents.filter((a) => a?.badge_valid === true);
-  const valid = accountRead
-    ? Number(raw?.summary?.valid ?? raw?.valid_count ?? validAgents.length) > 0
-    : raw?.badge_valid === true;
+  // Admission comes from the per-agent flags alone. `summary.valid` and
+  // `valid_count` are counts this reader does not recompute, and `Number(true)`
+  // and `Number(['x'])` are both 1: an answer carrying no badged agent would
+  // otherwise open the seller gate.
+  const valid = accountRead ? validAgents.length > 0 : raw?.badge_valid === true;
   const firstValid = validAgents[0] ?? (accountRead ? null : raw);
   const badge = accountRead
     ? (firstValid?.token_address ?? null)

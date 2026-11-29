@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -16,6 +16,14 @@ type Config = {
 
 async function config(): Promise<Config> {
   return JSON.parse(await readFile(join(repo, 'config/concordium-agents.json'), 'utf8')) as Config;
+}
+
+/** True when nothing exists at the path, which is how a skipped write shows. */
+async function exists(path: string): Promise<boolean> {
+  return access(path).then(
+    () => true,
+    () => false,
+  );
 }
 
 const tmpDirs: string[] = [];
@@ -106,5 +114,15 @@ describe('static export for a static host', () => {
     // Non-zero exit and an explicit reason, never a silent bad pin.
     expect(result.code).toBe(1);
     expect(result.stderr ?? '').toContain('!= pinned');
+
+    // And the bytes are not published through any other path either: not the
+    // canonical card, not its passport twin, not the well-known copy.
+    for (const rel of [
+      'agents/penny/agent-card.json',
+      'agents/penny/card.json',
+      '.well-known/agent-card.json',
+    ]) {
+      expect(await exists(join(dir, 'dist', rel))).toBe(false);
+    }
   });
 });

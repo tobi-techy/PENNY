@@ -26,6 +26,7 @@ const NETWORK = 'ccd:4221332d34e1694168c2a0c0b3fd0f27';
 const PAYEE_OK = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
 const PAYEE_OK_2 = '2zRdeSVgy5ZzFyVXKkqZf3dmEd2n7Cw4wELTZ4pCBdNCoNjLnZ';
 const PAYEE_BAD = '3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA';
+const PAYER = '4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe';
 const MAINNET = 'ccd:9dd9ca4d19e9393877d2c44b70f89acb';
 
 /** A seller whose payees rotate on every request. */
@@ -264,4 +265,39 @@ test('a 402 that offers nothing on the buyer network is refused, not assumed pay
     () => gated(url),
     (e) => e instanceof PayeeRefused && /^payee_missing/.test(e.message),
   );
+});
+
+test('a 402 that names the payer as a later requirement is refused as payer_is_payee', async () => {
+  // The first entry is on another network, so it is not the one this buyer signs:
+  // the scheme drops it and signs the second. A quote-level check of `accepts[0]`
+  // would compare the payer against the wrong address and wave this through.
+  const url = await offering([
+    { network: MAINNET, payTo: PAYEE_OK_2 },
+    { network: NETWORK, payTo: PAYER },
+  ]);
+  const gated = gatedFetch(fetch, badgeFor('valid'), {
+    network: NETWORK,
+    payerAddress: PAYER,
+  });
+  await assert.rejects(
+    () => gated(url),
+    (e) => {
+      assert.ok(e instanceof PayeeRefused);
+      assert.equal(e.reason, 'payer_is_payee');
+      assert.match(e.message, new RegExp(`^payer_is_payee: the 402 asks for ${PAYER}`));
+      return true;
+    },
+  );
+});
+
+test('a 402 that names only other accounts passes the payer check', async () => {
+  const url = await offering([
+    { network: MAINNET, payTo: PAYEE_OK_2 },
+    { network: NETWORK, payTo: PAYEE_OK },
+  ]);
+  const gated = gatedFetch(fetch, badgeFor('valid'), {
+    network: NETWORK,
+    payerAddress: PAYER,
+  });
+  assert.equal((await gated(url)).status, 402);
 });

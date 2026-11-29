@@ -144,3 +144,28 @@ test('a slug is read off the published card URI, and absent when there is no URI
   });
   assert.equal(agentOf({}), null);
 });
+
+test('an account read admits on per-agent flags, not on a count that is not a number', () => {
+  // `Number(true)`, `Number('2')` and `Number(['x'])` are all 1, so a summary
+  // count is not evidence that any agent in the list carries a valid badge. Each
+  // of these answers used to open the seller gate.
+  const claims = [
+    { agent_count: 0, summary: { valid: true }, agents: [] },
+    { agent_count: 0, valid_count: '2', agents: [] },
+    { agent_count: 1, summary: { valid: 1 }, agents: [{ token_id: 1560, badge_valid: 'true' }] },
+    { agent_count: 1, summary: { valid: 1 }, agents: [{ token_id: 1560 }] },
+  ];
+  for (const raw of claims) {
+    const state = badgeState(raw, { subject: { account: PAYER } });
+    assert.equal(state.valid, false, JSON.stringify(raw));
+    assert.equal(state.state, 'invalid', JSON.stringify(raw));
+    assert.equal(state.badge, null, JSON.stringify(raw));
+  }
+});
+
+test('the recorded account reads keep their verdict with the count ignored', () => {
+  assert.equal(badgeState(BADGED_ACCOUNT, { subject: { account: PAYER } }).valid, true);
+  const control = badgeState(UNBADGED_ACCOUNT, { subject: { account: UNBADGED_ACCOUNT.account } });
+  assert.equal(control.valid, false);
+  assert.equal(control.why, 'not in the registry');
+});

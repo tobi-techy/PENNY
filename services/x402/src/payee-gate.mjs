@@ -18,6 +18,11 @@
 // therefore refuses unless every requirement the buyer could be asked to sign names
 // a badged payee: which one the scheme chooses is not ours to predict.
 //
+// The payer's own address is checked the same way and for the same reason. A
+// quote-level refusal only sees `accepts[0]`, and the scheme signs the first entry
+// left after filtering to its scheme and network, so a 402 that names the payer as
+// a later requirement would otherwise sign a transfer to itself.
+//
 // The same fetch is the one place an *expected* payee can be enforced. When the
 // caller knows which address the card was drawn for, it passes it in
 // (PENNY_X402_EXPECT_PAYEE); a 402 that names any other payee on this network is
@@ -76,7 +81,7 @@ export class PayeeRefused extends Error {
 export function gatedFetch(
   inner,
   readBadge,
-  { network = CAIP2[NETWORK], expectPayee = null } = {},
+  { network = CAIP2[NETWORK], expectPayee = null, payerAddress = null } = {},
 ) {
   return async (input, init) => {
     const response = await inner(input, init);
@@ -87,6 +92,13 @@ export function gatedFetch(
         `payee_missing: the 402 named no payTo on ${network}, so there is no address to verify or pay`,
         null,
         'payee_missing',
+      );
+    }
+    if (payerAddress && payees.includes(payerAddress)) {
+      throw new PayeeRefused(
+        `payer_is_payee: the 402 asks for ${payerAddress} on ${network}, which is the account signing the payment, so this run would move no CCD`,
+        null,
+        'payer_is_payee',
       );
     }
     if (expectPayee && !payees.every((payTo) => payTo === expectPayee)) {
