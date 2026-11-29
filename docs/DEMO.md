@@ -106,9 +106,9 @@ The recorded card, so you recognise the shape on the day:
 
 and it came back `result: Paid the other agent`, `paid: 0.5 CCD`, with the hash in the thread. Point at the hash, open `https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f`, hold. Say: *"That is a real testnet payment: Guard quoted 0.5 CCD, I approved it through the same approval path as every other money move, and the payment settled."*
 
-**Run the take from a tree that has both branches.** The engine press is PR #28; the credential parameter the payer script needs is on PR #30, and #28's own `services/x402/src/shared.mjs:52` still derives the signing key for credential 0, which is the sponsor. Neither branch alone settles from the press. The recorded press ran from a local merge of the two that was never pushed, so merge #28 and #30 into the tree you film from — or film after both have landed — and say which, if a judge asks.
+**Film from `droid/add-concordium`.** The engine press (PR #28) and the credential parameter it needs (PR #30) both sit there now: `apps/engine/src/x402/payer.ts` spawns the payer script and forwards `PENNY_X402_PAYER_CREDENTIAL`, so the press signs as credential 1 rather than the sponsor's credential 0. The recorded press ran from a local merge of the two before they landed, which is why its evidence file names the harness's earlier path; the code path on the integration branch is the same one.
 
-**The fallback — the payer script.** Run it on branch `x402-settlement-proof` (PR #30): the credential parameter and the receipt read are there, and neither is on `droid/add-concordium`. It is the payment the card makes, with the card removed; the hash below is the other settled payment, `d46d701a…`.
+**The fallback — the payer script.** Run it from `droid/add-concordium`, where the credential parameter and the receipt read now sit. It is the payment the card makes, with the card removed; the hash below is the other settled payment, `d46d701a…`.
 
 ```bash
 cd services/x402 && \
