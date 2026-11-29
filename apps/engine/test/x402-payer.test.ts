@@ -422,9 +422,12 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
   });
 
   test('a payer that named its account and then died is unknown, with its last line', async () => {
+    // The engine always spawns the child with `--json`, and in that mode the
+    // scheme sends its stamped notes to stderr, so the marker is there and not on
+    // stdout.
     const f = fakeSpawn({
-      stdout: `[12:00:01] payer 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe (credential 1, from config/concordium-testnet-accounts.json)\n`,
-      stderr: 'Error: socket hang up\n',
+      stderr:
+        '[12:00:01] payer 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe (credential 1, from config/concordium-testnet-accounts.json)\n[12:00:02] requesting http://localhost:4020/guard/review\nError: socket hang up\n',
       code: 2,
     });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({

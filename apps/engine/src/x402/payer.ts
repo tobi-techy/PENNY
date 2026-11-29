@@ -218,20 +218,24 @@ function tail(text: string, max = 300): string {
 /**
  * Whether the child got as far as naming the account it would sign as. It prints
  * that line before it fetches anything, so a child that died without it never
- * reached the chain: no quote was asked for, nothing was signed.
+ * reached the chain: no quote was asked for, nothing was signed. Those notes go
+ * to stderr whenever the child runs in its `--json` mode, which is how the engine
+ * always spawns it, so both streams have to be inspected.
  */
-function namedPayer(stdout: string): boolean {
-  for (const raw of stdout.split('\n')) {
+function namedPayer(text: string): boolean {
+  for (const raw of text.split('\n')) {
     const line = STAMP.exec(raw.trim())?.[1]?.trim();
     if (line && /^(payer|paying as)\s+\S/.test(line)) return true;
   }
   return false;
 }
 
-/** The child's own sentence from stderr, with the stack frames left out. */
+/** The child's own sentence from stderr, with the notes and stack frames left out. */
 function complaintOf(stderr: string): string | null {
   for (const raw of stderr.split('\n')) {
-    const line = raw.trim().replace(/^(?:\w*Error|error):\s*/, '');
+    const trimmed = raw.trim();
+    if (STAMP.test(trimmed)) continue;
+    const line = trimmed.replace(/^(?:\w*Error|error):\s*/, '');
     if (!line || line.startsWith('at ')) continue;
     return line.slice(0, 300);
   }
@@ -556,7 +560,7 @@ export class X402Payer {
       // A child that died before naming the account it signs as never got as far
       // as a signature, so this is a refusal with its own reason. The usual one
       // is a credential whose account the seed cannot resolve.
-      if (!namedPayer(run.stdout)) {
+      if (!namedPayer(run.stdout) && !namedPayer(run.stderr)) {
         this.d.log.info({ code: run.code }, 'x402 payer refused before it named a payer');
         return {
           status: 'refused',
