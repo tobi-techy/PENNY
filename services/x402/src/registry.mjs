@@ -69,7 +69,8 @@ export function agentOf(raw) {
  * the chain has none of, is not verified whatever its `badge_valid` flag says.
  */
 function verdictOf(check) {
-  const status = typeof check?.status === 'string' ? check.status.toLowerCase() : '';
+  const status =
+    typeof check?.on_chain?.status === 'string' ? check.on_chain.status.toLowerCase() : '';
   if (status === 'revoked' || check?.checks?.status_active === false) return 'revoked';
   if (check?.checks?.on_chain_agent_found === false) return 'unknown';
   return check?.badge_valid === true ? 'verified' : 'invalid';

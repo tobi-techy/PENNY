@@ -168,7 +168,7 @@ test('an entry that still reads badge_valid under a revoked status is not admitt
   // gate is the last check on the address actually being signed for, so it reads
   // the same verdict the engine does: revoked, inactive and unknown all fail.
   const claims = [
-    { token_id: 1560, badge_valid: true, status: 'Revoked' },
+    { token_id: 1560, badge_valid: true, on_chain: { status: 'Revoked' } },
     { token_id: 1560, badge_valid: true, checks: { status_active: false } },
     { token_id: 1560, badge_valid: true, checks: { on_chain_agent_found: false } },
   ];
