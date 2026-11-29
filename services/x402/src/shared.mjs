@@ -38,7 +38,8 @@ export const GRPC = {
  * do with the credential.
  */
 export function grpcEndpoint(network = NETWORK) {
-  const configured = process.env.PENNY_X402_GRPC ?? GRPC[network];
+  // A blank setting is a shell or env-file slip, not a request to read nothing.
+  const configured = process.env.PENNY_X402_GRPC?.trim() || GRPC[network];
   if (!configured) throw new Error(`no gRPC endpoint for network "${network}"`);
   return configured.replace(/^https?:\/\//, '');
 }

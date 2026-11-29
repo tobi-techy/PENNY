@@ -139,6 +139,10 @@ test('the ownership read follows the configured endpoint', async () => {
     assert.equal(mod.grpcEndpoint(), 'grpc.testnet.concordium.com:20000');
     process.env.PENNY_X402_GRPC = 'https://node.example:8443';
     assert.equal(mod.grpcEndpoint(), 'node.example:8443');
+    for (const blank of ['', '   ']) {
+      process.env.PENNY_X402_GRPC = blank;
+      assert.equal(mod.grpcEndpoint(), 'grpc.testnet.concordium.com:20000', 'blank is unset');
+    }
   } finally {
     if (before === undefined) delete process.env.PENNY_X402_GRPC;
     else process.env.PENNY_X402_GRPC = before;
