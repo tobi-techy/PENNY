@@ -12,7 +12,7 @@ Penny currently has two of those three, deeply. Identity is four live badges. Th
 
 That strategic split was deliberate and is still right for the product. Face ID and NEP-366 delegate actions are what make Penny non-custodial, and no hackathon is a good reason to rebuild a working settlement rail. But the split leaves a visible hole against the stated rubric, and x402 appears in the brief three separate times, including as a core requirement: *"pay and get paid on its own."*
 
-This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: one settled payment and one refused buyer, both read from chain state.
+This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: fourteen settled payments and one refused buyer, read from chain state.
 
 ## What actually exists
 
@@ -218,7 +218,7 @@ That pair is the claim worth making: the seller takes money from a verified agen
 
 ### What is still narrower than a reader might assume
 
-- **The buyer in both settlements is ours.** Two credentials of one verified identity, and the sponsor is a third; the seller accepts any badged agent, but nobody outside this work has paid it.
+- **The buyer in every settlement is ours.** Two credentials of one verified identity, and the sponsor is a third; the seller accepts any badged agent, but nobody outside this work has paid it.
 - **The badge gate is about who is accountable, not who is safe.** It refuses an account with no agent token. A badged stranger is still a stranger: nothing here scores a buyer's intent.
 - **The rotation guard is set by the press, not by an operator.** `pay.mjs` refuses a 402 whose `payTo` differs from the card's address when its caller passes `PENNY_X402_EXPECT_PAYEE`; the engine sets that name on every press from the payee it drew the quote from, so a seller that moves its `payTo` between the card and the press is stopped before anything is signed. It is deliberately not an `X402_*` setting: nothing outside a press chooses it.
 - **The press settlement ran behind a harness.** The quote over HTTP, the registry badge read, the payer child and the transfer were real; the message transport, the database and the unrelated ports were in-memory stand-ins. `guardPress.stoodInFor` and `mergedPress.stoodInFor` in the evidence file name each one.
@@ -504,8 +504,8 @@ The parser accepts `amount`, `price` (string or `{amount, asset}`), and the olde
 
 The tool stops at the price on purpose: it is `risk: 'read'` and never signs. Paying starts from the
 quote card it draws — a press on that card is what moves money, and it spawns the same buyer child
-described above. The closing note in `brain/x402.ts` records both settlements and keeps the design
-point that outlives them: a spend goes through a card a person presses, never through a tool call the
+described above. The closing note in `brain/x402.ts` keeps the design point that outlives
+the presses: a spend goes through a card a person presses, never through a tool call the
 model can make.
 
 
