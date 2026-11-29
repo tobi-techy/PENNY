@@ -28,7 +28,13 @@ import { gatedFetch, PayeeRefused } from './payee-gate.mjs';
 import { atomicAmount, exceedsCap } from './quote.mjs';
 import { receiptOf } from './receipt.mjs';
 import { readBadge } from './registry.mjs';
-import { accountForCredential, CAIP2, loadSigner, NETWORK } from './shared.mjs';
+import {
+  accountForCredential,
+  CAIP2,
+  loadSigner,
+  NETWORK,
+  PayerAccountMismatch,
+} from './shared.mjs';
 
 const JSON_MODE = process.argv.includes('--json') || process.env.PENNY_X402_JSON === '1';
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -70,7 +76,16 @@ const MAX_PER_PAYMENT = process.env.PENNY_X402_MAX_PER_PAYMENT ?? '2000000';
  */
 const EXPECT_PAYEE = process.env.PENNY_X402_EXPECT_PAYEE?.trim() || null;
 
-const { signer, credential } = await loadSigner();
+const { signer, credential } = await loadSigner().catch((e) => {
+  if (!(e instanceof PayerAccountMismatch)) throw e;
+  note(e.message);
+  if (JSON_MODE) {
+    process.stdout.write(
+      `${JSON.stringify({ ok: false, settled: false, error: e.message, detail: e.detail })}\n`,
+    );
+  }
+  process.exit(e.exitCode);
+});
 const payer = accountForCredential(credential);
 
 const result = {
