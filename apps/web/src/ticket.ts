@@ -7,7 +7,7 @@
  * What the page shows ("You're approving …") comes from the checked plan, not the card.
  */
 import { canonicalize } from '@penny/shared/canonical';
-import { sha256, toBase64Url } from './chain/encoding.ts';
+import { ccdDisplay, sha256, toBase64Url } from './chain/encoding.ts';
 
 export type Intent = { type: string; to: string; amount: string; asset: string };
 
@@ -92,6 +92,17 @@ export function intentOf(plan: Plan): Intent | null {
             asset: 'none',
           }
         : null;
+    // Paying another agent: the action names the payee and the atomic amount, so
+    // the amount below is atomic only here. It goes on screen as CCD.
+    case 'pay_agent':
+      return str(plan.payee) && str(plan.amountAtomic) && str(plan.asset)
+        ? {
+            type: 'pay_agent',
+            to: plan.payee as string,
+            amount: plan.amountAtomic as string,
+            asset: plan.asset as string,
+          }
+        : null;
     default:
       return null;
   }
@@ -161,6 +172,8 @@ export function describe(c: CheckedApproval): string {
       return `Turn on the bot ${to}`;
     case 'grant_bot':
       return `Let ${to.split(':')[0]} use ${to.split(':')[1]}`;
+    case 'pay_agent':
+      return `Pay ${ccdDisplay(amount)} ${asset} to ${to}`;
     default:
       return 'Approve this';
   }

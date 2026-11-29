@@ -279,6 +279,7 @@ export const ApprovalKind = z.enum([
   'create_bot',
   'write',
   'grant_bot',
+  'pay_agent',
 ]);
 export type ApprovalKind = z.infer<typeof ApprovalKind>;
 

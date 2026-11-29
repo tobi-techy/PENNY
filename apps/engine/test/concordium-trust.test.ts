@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ConcordiumClient } from '@penny/concordium';
+import { planApprovalMessage } from '@penny/shared';
 import type { ServiceQuote } from '../src/brain/x402.ts';
 import { isAccountAddress, trustAsk } from '../src/concordium/intents.ts';
 import { TrustSurface } from '../src/concordium/trust.ts';
@@ -11,6 +12,7 @@ import type { PassportDeps } from '../src/passport/routes.ts';
 import type { PayAgent, PayOutcome } from '../src/x402/payer.ts';
 import { evaluatePayAgent, PAY_PLAN_TTL_MS, PayAgentPlan } from '../src/x402/plan.ts';
 import {
+  deviceKeys,
   enrolledUser,
   idemKey,
   makeEngine,
@@ -461,7 +463,24 @@ describe('a badge check answers with what the registry says', () => {
   });
 });
 
-describe('the quote card: the press is what pays', () => {
+/** The approval a press minted on this card, in place of paying it. */
+async function approvalOf(token: string) {
+  const row = await cardOf(token);
+  if (!row.approvalId) throw new Error('that card carries no approval');
+  const approval = await t.engine.repos.approvals.get(row.approvalId);
+  if (!approval) throw new Error('approval missing');
+  return approval;
+}
+
+/** The enrolled device's signature over this approval's plan hash, as the phone sends it. */
+async function approve(token: string) {
+  const a = await approvalOf(token);
+  return t.engine.services.approvals.submit(a.id, token, {
+    planSignature: u.keys.sign(planApprovalMessage(a.id, a.planHash)),
+  });
+}
+
+describe('the quote card: the press asks for Face ID, the signature pays', () => {
   beforeEach(() => {
     liveVerdict = 'verified';
   });
@@ -497,7 +516,6 @@ describe('the quote card: the press is what pays', () => {
     expect(reply).toContain('0.25 CCD');
     expect(reply).toContain('approve');
   });
-
   test('a valid badge on an agent this build does not pay is refused as that, not as a bad badge', async () => {
     // The interesting judge path: someone else's agent with a live badge, whose
     // token is not one of the four this build is set up to pay. The refusal has to
@@ -532,14 +550,12 @@ describe('the quote card: the press is what pays', () => {
     expect(reply).toContain("isn't one of the agents this build is set up to pay");
     expect(copyOf(row)).toContain("isn't one of the agents this build is set up to pay");
   });
-
   test('the card says the most one payment can be before the press', async () => {
     await surface({ ceilingAtomic: '1000000' }).answer(u.userId, u.space, { kind: 'quote' });
     const row = await cardOf(lastToken());
     expect(row.lines).toContainEqual({ label: 'Most I can send', value: '1 CCD per payment' });
   });
-
-  test('one press pays once and the card carries the receipt the payer gave', async () => {
+  test('a press turns the quote into a Face ID approval and spends nothing', async () => {
     paid = [];
     payResult = {
       status: 'settled',
@@ -553,58 +569,58 @@ describe('the quote card: the press is what pays', () => {
 
     const res = await press(token, 'pay_agent');
     expect(res.status).toBe(200);
-    // The press hands the payer the payee the card showed, so a settlement to any
-    // other account is never reported as this payment.
-    expect(paid).toEqual([
-      { userId: u.userId, url: SERVICE, amountAtomic: '250000', payTo: OWNER },
+
+    // The press asks for the signature instead of paying: no payer ran, and the
+    // card the person was reading is now the card they approve, same row and URL.
+    expect(paid).toEqual([]);
+    const asking = await cardOf(token);
+    expect(asking.kind).toBe('approval');
+    expect(asking.type).toBe('pay_agent');
+    expect(asking.state).toBe('ready');
+    expect(asking.buttons).toEqual([
+      { id: 'approve', label: 'Approve with Face ID', action: 'approve' },
+      { id: 'decline', label: 'Not now', action: 'decline' },
     ]);
 
-    const row = await cardOf(token);
-    expect(row.state).toBe('done');
-    expect(row.type).toBe('done');
-    expect(copyOf(row)).toContain('Paid the other agent');
-    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
-    expect(row.receiptUrl).toBe(`https://ccdexplorer.io/testnet/transaction/${TX}`);
-    expect(row.buttons).toContainEqual({
-      id: 'receipt',
-      label: 'Open receipt',
-      action: 'open',
-      value: `https://ccdexplorer.io/testnet/transaction/${TX}`,
-    });
-
-    // A second tap on the same card moves nothing: the pay button is gone.
-    const again = await press(token, 'pay_agent');
-    expect([404, 409]).toContain(again.status);
-    expect(paid).toHaveLength(1);
+    const a = await approvalOf(token);
+    expect(a.kind).toBe('pay_agent');
+    expect(a.status).toBe('pending');
+    expect(a.plan).toMatchObject({ payee: OWNER, amountAtomic: '250000' });
+    expect(paid).toEqual([]);
   });
 
-  test('a second press while the first is flying is refused and leaves the card alone', async () => {
+  test('a signature from another key never starts the payer', async () => {
     paid = [];
-    let release: (o: PayOutcome) => void = () => {};
-    payResult = new Promise<PayOutcome>((resolve) => {
-      release = resolve;
-    });
-    await surface().answer(u.userId, u.space, { kind: 'quote' });
-    const token = lastToken();
-    const first = press(token, 'pay_agent');
-    // The press has claimed the card, so a second tap must not reach the checks
-    // that write to it: those would put "Paid: nothing" on a live payment.
-    const second = await press(token, 'pay_agent');
-    expect(second.status).toBe(409);
-    expect((await cardOf(token)).state).toBe('approving');
-    expect(paid).toHaveLength(1);
-
-    release({
+    payResult = {
       status: 'settled',
       price: '0.25',
       payee: OWNER,
       txHash: TX,
       explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
-    });
-    expect((await first).status).toBe(200);
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    await press(token, 'pay_agent');
+    const a = await approvalOf(token);
+
+    const rogue = deviceKeys();
+    const refused = await t.engine.services.approvals
+      .submit(a.id, token, { planSignature: rogue.sign(planApprovalMessage(a.id, a.planHash)) })
+      .then(
+        () => 200,
+        (e) => (e as { status: number }).status,
+      );
+    expect(refused).toBe(422);
+    expect(paid).toEqual([]);
+
+    // Nothing was burned by the wrong key: the enrolled device signs the same
+    // card and that is what pays.
     const row = await cardOf(token);
-    expect(row.state).toBe('done');
-    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
+    expect(row.state).toBe('ready');
+    expect(row.buttons.map((b) => b.id)).toContain('approve');
+    expect(await approvalOf(token)).toMatchObject({ status: 'pending' });
+    expect(await approve(token)).toEqual({ status: 'settled' });
+    expect(paid).toHaveLength(1);
   });
 
   test('a second press cannot write to the card while the first is still reading', async () => {
@@ -618,9 +634,10 @@ describe('the quote card: the press is what pays', () => {
     };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
-    // The press asks the seller again before it pays. Held there, the first press
-    // is past its claim and inside its checks: the window where a second tap used
-    // to reach the same writes and could put "Paid: nothing" on a live payment.
+    // The press asks the seller again before it asks for the signature. Held
+    // there, the first press is past its claim and inside its checks: the window
+    // where a second tap used to reach the same writes and could put
+    // "Paid: nothing" on a card that was about to become a live approval.
     let release: (q: ServiceQuote) => void = () => {};
     liveQuote = new Promise<ServiceQuote>((resolve) => {
       release = resolve;
@@ -642,10 +659,18 @@ describe('the quote card: the press is what pays', () => {
     }
 
     expect((await first).status).toBe(200);
+    const asking = await cardOf(token);
+    expect(asking.type).toBe('pay_agent');
+    expect(asking.state).toBe('ready');
+    expect(paid).toHaveLength(0);
+
+    // One approval, one payment: the presses never reached the payer at all.
+    expect(await approvalOf(token)).toMatchObject({ kind: 'pay_agent', status: 'pending' });
+    expect(await approve(token)).toEqual({ status: 'settled' });
+    expect(paid).toHaveLength(1);
     const row = await cardOf(token);
     expect(row.state).toBe('done');
     expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
-    expect(paid).toHaveLength(1);
   });
 
   test('a seller that moves its payee after the card is drawn is not paid', async () => {
@@ -679,8 +704,7 @@ describe('the quote card: the press is what pays', () => {
       liveQuote = QUOTE;
     }
   });
-
-  test('a registry outage at press time leaves the card pressable, and the retry pays', async () => {
+  test('a registry outage at press time leaves the card pressable, and the retry asks for Face ID', async () => {
     paid = [];
     payResult = {
       status: 'settled',
@@ -710,6 +734,12 @@ describe('the quote card: the press is what pays', () => {
 
     const retry = await press(token, 'pay_agent');
     expect(retry.status).toBe(200);
+    // The retry gets as far as the approval, and no further: the signature is
+    // still the only thing that moves money.
+    expect(paid).toEqual([]);
+    expect((await cardOf(token)).type).toBe('pay_agent');
+
+    expect(await approve(token)).toEqual({ status: 'settled' });
     expect(paid).toHaveLength(1);
     const done = await cardOf(token);
     expect(done.state).toBe('done');
@@ -745,11 +775,13 @@ describe('the quote card: the press is what pays', () => {
 
     const retry = await press(token, 'pay_agent');
     expect(retry.status).toBe(200);
+    expect(paid).toEqual([]);
+    expect(await approve(token)).toEqual({ status: 'settled' });
     expect(paid).toHaveLength(1);
     expect((await cardOf(token)).state).toBe('done');
   });
 
-  test('a payment that settles ends the card even when the edit cannot be sent', async () => {
+  test('a payment that settles is written to the card even when the edit cannot be sent', async () => {
     paid = [];
     payResult = {
       status: 'settled',
@@ -760,21 +792,22 @@ describe('the quote card: the press is what pays', () => {
     };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
+    await press(token, 'pay_agent');
     const cards = t.engine.services.cards;
     const realUpdate = cards.update.bind(cards);
     cards.update = async () => {
       throw new Error('transport is down');
     };
     try {
-      const res = await press(token, 'pay_agent');
-      expect(res.status).toBe(500);
+      // The money moved, so the approval settles: a transport that drops the
+      // edit must not turn a settled payment into a failed one.
+      expect(await approve(token)).toEqual({ status: 'settled' });
     } finally {
       cards.update = realUpdate;
     }
 
-    // Money moved and the thread never heard about it, so the stored card has to
-    // carry the outcome: a card left `approving` would read as a payment that
-    // never happened and invite a second one.
+    // The thread never heard about it, so the stored card carries the outcome:
+    // a card left `approving` would read as a payment that never happened.
     const row = await cardOf(token);
     expect(row.state).toBe('done');
     expect(copyOf(row)).toContain(TX);
@@ -787,9 +820,9 @@ describe('the quote card: the press is what pays', () => {
     payResult = { status: 'refused', reason: 'insufficient funds in payer account' };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
+    await press(token, 'pay_agent');
 
-    const res = await press(token, 'pay_agent');
-    expect(res.status).toBe(200);
+    expect(await approve(token)).toEqual({ status: 'failed' });
 
     const row = await cardOf(token);
     expect(row.state).toBe('failed');
@@ -812,9 +845,9 @@ describe('the quote card: the press is what pays', () => {
     };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
+    await press(token, 'pay_agent');
 
-    const res = await press(token, 'pay_agent');
-    expect(res.status).toBe(200);
+    expect(await approve(token)).toEqual({ status: 'failed' });
 
     const row = await cardOf(token);
     expect(row.state).toBe('failed');
@@ -847,7 +880,6 @@ describe('the quote card: the press is what pays', () => {
     expect(res.status).toBe(409);
     expect(paid).toEqual([]);
   });
-
   test('a badge that stopped being valid before the press stops the payment', async () => {
     paid = [];
     await surface().answer(u.userId, u.space, { kind: 'quote' });
@@ -869,7 +901,6 @@ describe('the quote card: the press is what pays', () => {
     // The reason the card carries is the badge, not a payment failure.
     expect(row.statusLine ?? '').toContain('badge');
   });
-
   test('a payee with no valid badge gets no card to press at all', async () => {
     paid = [];
     const reply = await surface({ client: fakeClient({ verdict: 'invalid' }).client }).answer(
@@ -939,7 +970,6 @@ describe('the quote card: the press is what pays', () => {
     expect(row.state).toBe('failed');
     expect(copyOf(row)).toContain('too old');
   });
-
   test('a card that asks for more than this build will send is refused', async () => {
     paid = [];
     await t.engine.services.cards.send({
@@ -963,14 +993,12 @@ describe('the quote card: the press is what pays', () => {
       'more CCD than this build will send in one payment (1 CCD)',
     );
   });
-
   test('a service that cannot be reached answers without a card to press', async () => {
     const reply = await surface({
       quote: async () => ({ ok: false, status: 0, error: 'connection refused' }) as never,
     }).answer(u.userId, u.space, { kind: 'quote' });
     expect(reply).toContain('connection refused');
   });
-
   test('a free service says so and offers no pay button', async () => {
     await surface({
       quote: { ok: true, status: 200, needsPayment: false },
@@ -981,7 +1009,6 @@ describe('the quote card: the press is what pays', () => {
     ]);
     expect(row.lines).toContainEqual({ label: 'Price', value: 'nothing' });
   });
-
   test('quote card copy is plain', async () => {
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     expect(PLAIN.test(copyOf(await cardOf(lastToken())))).toBe(false);

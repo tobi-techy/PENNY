@@ -34,6 +34,19 @@ export function fromBase64(s: string): Uint8Array {
   return out;
 }
 
+/** Atomic CCD (10^-6 each) as the number a person reads: "0.01". */
+export function ccdDisplay(atomic: string): string {
+  let n: bigint;
+  try {
+    n = BigInt(atomic);
+  } catch {
+    return atomic;
+  }
+  const whole = n / 1_000_000n;
+  const frac = (n % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
 export async function sha256(bytes: Uint8Array): Promise<Uint8Array> {
   const d = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
   return new Uint8Array(d);

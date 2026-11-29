@@ -7,6 +7,7 @@ import {
 } from '../approvals/service.ts';
 import { sha256Hex } from '../lib/crypto.ts';
 import type { Logger } from '../lib/logger.ts';
+import type { ApprovalRow } from '../repo/approvals.ts';
 import type { BotsRepo } from '../repo/bots.ts';
 import type { CardRow, CardsRepo, RemindersRepo } from '../repo/cards.ts';
 import type { PayAgent } from '../x402/payer.ts';
@@ -256,26 +257,23 @@ export class CardActions {
   }
 
   /**
-   * Pay what a quote card asked for. Nothing here signs with a device key and
-   * Guard is not involved: the card token is the only thing the press presents.
-   * That is the known gap this press ships with, not a claim that it is approved
-   * — the typed approval rail that puts it behind Face ID belongs in
-   * packages/shared and the client, and the card names the exact atomic amount
-   * and payee so the person sees what the press spends. What stands in for
-   * approval here is the plan: it names the payee, the amount, the badge behind
-   * it and an expiry, the payee's badge is read again from the registry before
-   * the payer is started, and a badge that is not valid now stops the payment
-   * with the state and the read time on the card. The payer caps the child at
-   * the card's amount and reports a settlement only from the receipt it handed
-   * back.
+   * Pay what a quote card asked for. The press reads the payee's badge and the
+   * seller's account now, and when both stand it turns this same card, at this
+   * same URL, into a Face ID approval card. The payment itself does not start
+   * here.
+   *
+   * The payer runs in payApproved, which the approve path calls only after the
+   * enrolled device signed this exact plan hash. A press with no signed artefact
+   * therefore spends nothing, and neither does a payment whose price went stale
+   * while it waited for Face ID.
    */
   private async payQuoted(row: CardRow, plan: unknown): Promise<PressResult> {
-    const payAgent = this.d.payAgent;
-    if (!payAgent)
+    if (!this.d.payAgent)
       throw new ApprovalError(409, 'not_configured', 'paying another agent is not set up');
     const parsed = PayAgentPlan.safeParse(plan);
     if (!parsed.success) throw new ApprovalError(409, 'not_payable', 'nothing to pay here');
     const paying = parsed.data;
+    if (!row.space) throw new ApprovalError(409, 'not_configured', 'nothing to approve here');
     // Freeze takes power away from everything that moves money, the plain card
     // press included: it is checked here and again by the approval endpoints.
     if (await this.d.approvals.isFrozen(row.userId)) {
@@ -284,46 +282,16 @@ export class CardActions {
     // The claim is the door, and it comes before any read. Every branch below
     // writes to the card, and a write that lands while a payment is in flight
     // would tell the person nothing moved about money that did. One conditional
-    // update decides which press is the payment; the others never reach a write.
+    // update decides which press owns this card; the others never reach a write.
     if (!(await this.d.cards.claimState(row.id, 'ready', 'approving'))) {
       throw new ApprovalError(409, 'already_paid', 'this one is already paying or paid');
     }
     let badge: PayeeBadge;
     let verdict: ReturnType<typeof evaluatePayAgent>;
     try {
-      // The registry, read now: not the badge this card was drawn with. No client
-      // means no badge, and no badge means no payment.
-      badge = this.d.payeeBadge
-        ? await this.d.payeeBadge(paying.payee)
-        : {
-            payee: paying.payee,
-            state: 'unknown',
-            why: 'nothing here can read a Concordium badge',
-            agent: null,
-            badge: null,
-            validCount: 0,
-            total: 0,
-            checkedAt: this.d.now(),
-          };
-      // The seller is asked again, in the same breath as the registry: the account
-      // it asks for now has to be the account this card was drawn to pay.
-      let sellerPayee: string | null | undefined;
-      if (this.d.payeeNow) {
-        try {
-          sellerPayee = await this.d.payeeNow(paying.url);
-        } catch {
-          sellerPayee = null;
-        }
-      }
-      verdict = evaluatePayAgent({
-        plan: paying,
-        badge,
-        now: this.d.now(),
-        ...(this.d.payCeilingAtomic !== undefined
-          ? { ceilingAtomic: this.d.payCeilingAtomic }
-          : {}),
-        ...(sellerPayee !== undefined ? { sellerPayee } : {}),
-      });
+      const read = await this.readPayVerdict(paying);
+      badge = read.badge;
+      verdict = read.verdict;
     } catch (e) {
       // A read that threw is a check that did not run, so the press is released
       // and can be tried again rather than leaving the card stuck mid-claim.
@@ -390,8 +358,116 @@ export class CardActions {
       );
       return { card: refused ?? toCardDto(row) };
     }
-    const r = await payAgent({
+    // The quote becomes a Face ID approval card in place: same row, same URL,
+    // same person's phone. Guard's money rules and the device binding are the
+    // approval service's to apply, and it refuses here if they do not stand.
+    const created = await this.d.approvals.createPayApproval({
       userId: row.userId,
+      plan: paying,
+      space: row.space,
+      fromCard: { id: row.id, tokenHash: row.tokenHash },
+    });
+    if (created.decision !== 'allow_with_approval') {
+      const why = created.reasons[0] ?? "i can't set that payment up";
+      // Nothing was signed and nothing moved: say why, and give the press back.
+      await this.d.sender
+        .update(
+          row.id,
+          {
+            lines: [
+              ...row.lines.filter((l) => l.label !== 'Why'),
+              { label: 'Why', value: why.slice(0, 120) },
+              { label: 'Paid', value: 'nothing' },
+            ],
+          },
+          { subcaption: why.slice(0, 120) },
+        )
+        .catch(() => null);
+      await this.d.cards.claimState(row.id, 'approving', 'ready').catch(() => false);
+      throw new ApprovalError(409, 'blocked', why);
+    }
+    const fresh = await this.d.cards.get(row.id);
+    return { card: toCardDto(fresh ?? row) };
+  }
+
+  /** The registry and the seller, read now: the checks every payment passes. */
+  private async readPayVerdict(
+    paying: PayAgentPlan,
+  ): Promise<{ badge: PayeeBadge; verdict: ReturnType<typeof evaluatePayAgent> }> {
+    // The registry, read now: not the badge this card was drawn with. No client
+    // means no badge, and no badge means no payment.
+    const badge: PayeeBadge = this.d.payeeBadge
+      ? await this.d.payeeBadge(paying.payee)
+      : {
+          payee: paying.payee,
+          state: 'unknown',
+          why: 'nothing here can read a Concordium badge',
+          agent: null,
+          badge: null,
+          validCount: 0,
+          total: 0,
+          checkedAt: this.d.now(),
+        };
+    // The seller is asked again, in the same breath as the registry: the account
+    // it asks for now has to be the account this card was drawn to pay.
+    let sellerPayee: string | null | undefined;
+    if (this.d.payeeNow) {
+      try {
+        sellerPayee = await this.d.payeeNow(paying.url);
+      } catch {
+        sellerPayee = null;
+      }
+    }
+    const verdict = evaluatePayAgent({
+      plan: paying,
+      badge,
+      now: this.d.now(),
+      ...(this.d.payCeilingAtomic !== undefined ? { ceilingAtomic: this.d.payCeilingAtomic } : {}),
+      ...(sellerPayee !== undefined ? { sellerPayee } : {}),
+    });
+    return { badge, verdict };
+  }
+
+  /**
+   * Start the payer for an approval the enrolled device has signed. The approve
+   * path calls this after the signature over this exact plan hash verified, and
+   * nothing else calls it: a press on a card never reaches the payer.
+   *
+   * The badge and the seller's account are read again here, because the card may
+   * have waited for Face ID: when either moved in the meantime the payment is
+   * refused before the payer starts, and the approval fails instead of settling.
+   */
+  async payApproved(approval: ApprovalRow): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const payAgent = this.d.payAgent;
+    if (!payAgent) return { ok: false, reason: 'paying another agent is not set up' };
+    const parsed = PayAgentPlan.safeParse(approval.plan);
+    if (!parsed.success)
+      return { ok: false, reason: "that card doesn't say exactly what it would pay" };
+    const paying = parsed.data;
+    const card = approval.cardId ? await this.d.cards.get(approval.cardId) : null;
+    const { badge, verdict } = await this.readPayVerdict(paying);
+    if (verdict.decision === 'block') {
+      if (card) {
+        const why = verdict.reasons.join(' ').slice(0, 120);
+        await this.settleWrite(
+          card,
+          {
+            state: 'failed',
+            title: "Couldn't pay that agent",
+            lines: [
+              { label: 'Why', value: why },
+              { label: 'Badge', value: badge.why },
+              { label: 'Paid', value: 'nothing' },
+            ],
+            buttons: [],
+          },
+          why,
+        );
+      }
+      return { ok: false, reason: verdict.reasons.join(' ') };
+    }
+    const r = await payAgent({
+      userId: approval.userId,
       url: paying.url,
       amountAtomic: paying.amountAtomic,
       payTo: paying.payee,
@@ -413,7 +489,8 @@ export class CardActions {
         ],
         buttons: [],
       };
-      return { card: await this.settleWrite(row, patch, why) };
+      if (card) await this.settleWrite(card, patch, why);
+      return { ok: false, reason: why };
     }
     const receipt = safeUrl(r.explorerUrl);
     const lines: CardLine[] = [
@@ -425,9 +502,12 @@ export class CardActions {
     const buttons: CardButton[] = receipt
       ? [{ id: 'receipt', label: 'Open receipt', action: 'open', value: receipt }]
       : [];
-    return {
-      card: await this.settleWrite(
-        row,
+    if (card) {
+      // The money moved, so the approval settles whatever the transport does: the
+      // stored card already carries the receipt, and a re-labelled failure here
+      // would tell the person a settled payment did not happen.
+      await this.settleWrite(
+        card,
         {
           state: 'done',
           type: 'done',
@@ -438,8 +518,11 @@ export class CardActions {
           ...(receipt ? { receiptUrl: receipt } : {}),
         },
         'settled.',
-      ),
-    };
+      ).catch((e: unknown) => {
+        this.d.log.error({ cardId: card.id, err: (e as Error).message }, 'receipt write failed');
+      });
+    }
+    return { ok: true };
   }
 
   /**

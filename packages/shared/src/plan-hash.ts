@@ -13,3 +13,12 @@ export function planHashInput(plan: IntentPlan, actions: readonly NearAction[]):
 export function planHash(plan: IntentPlan, actions: readonly NearAction[]): string {
   return sha256Base64Url(planHashInput(plan, actions));
 }
+
+/**
+ * A plan the IntentPlan union does not cover (a peer payment is one) seals the
+ * same way: the hash is over exactly { plan, actions }, so the page that signs
+ * can recompute it from what it was handed.
+ */
+export function standalonePlanHash(plan: unknown, actions: readonly unknown[] = []): string {
+  return sha256Base64Url(canonicalize({ plan, actions }));
+}

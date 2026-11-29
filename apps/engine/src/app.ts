@@ -284,6 +284,9 @@ export function createEngine(d: EngineDeps) {
     },
     onBotDeclined: (id) => botService.onApprovalDeclined(id),
     onBotReissued: (from, to) => botService.onApprovalReissued(from, to),
+    // The payer starts here and nowhere else. A press only turns the quote into
+    // an approval card; this runs after the device signed that exact plan hash.
+    onPayApproved: (approval) => cardActions.payApproved(approval),
   });
   const enroll: EnrollService = new EnrollService(
     repos.users,

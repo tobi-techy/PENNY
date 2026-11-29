@@ -2,6 +2,7 @@ import {
   type Approval,
   type ApprovalByTokenResponse,
   type ApprovalStatusResponse,
+  approvalActionFor,
   approvalActionOf,
   approvalHash,
   approvalSignMessage,
@@ -61,6 +62,13 @@ import type { CardsRepo, PasskeysRepo } from '../repo/cards.ts';
 import type { GuardDecisionsRepo } from '../repo/infra.ts';
 import { DAY_MS, type LedgerRepo } from '../repo/ledger.ts';
 import type { UsersRepo } from '../repo/users.ts';
+import {
+  type PayAgentPlan,
+  payAmountDisplay,
+  payApprovalAction,
+  payApprovalFacts,
+  payPlanHash,
+} from '../x402/plan.ts';
 import { checkCardToken, issueCardToken, READ_GRACE_MS } from './card-token.ts';
 import { isTerminal, stepsFor } from './state.ts';
 import { writeFacts } from './write-facts.ts';
@@ -173,6 +181,12 @@ export type ApprovalDeps = {
     userId: string,
     billId: string,
   ) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /**
+   * Started after a pay_agent approval is signed: re-reads the payee's badge and
+   * the seller's account, then runs the payer exactly once. Refusing here means
+   * the payment never started, so the approval fails instead of settling.
+   */
+  onPayApproved?: (approval: ApprovalRow) => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** A new-bot card was replaced by a fresh one: the bot follows the new approval. */
   onBotReissued?: (fromApprovalId: string, toApprovalId: string) => Promise<void>;
   /**
@@ -403,7 +417,7 @@ export class ApprovalService {
     return (
       approvalHash({
         id: row.id,
-        action: approvalActionOf(plan),
+        action: approvalActionFor(row.plan),
         expiresAt: row.expiresAt.toISOString(),
         planHash: row.planHash,
       }) === row.approvalHash
@@ -1353,6 +1367,93 @@ export class ApprovalService {
     };
   }
 
+  /**
+   * Face ID card for paying another agent. The press draws the card and nothing
+   * more; the payer starts from submitPaySigned, after the enrolled device signs
+   * this exact plan hash, and from nowhere else.
+   *
+   * A pay plan has no NEAR actions, so its approval hash commits to the plan
+   * itself through payPlanHash — the same bytes the card page recomputes.
+   */
+  async createPayApproval(input: {
+    userId: string;
+    plan: PayAgentPlan;
+    space: SpaceRef;
+    /** The quote card, edited in place into the approval card (same URL). */
+    fromCard: { id: string; tokenHash: string };
+  }): Promise<CreateResult> {
+    const { userId, plan } = input;
+    if (await this.isFrozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
+    const user = await this.d.users.byId(userId);
+    const device = user ? await this.d.users.activeDevice(userId) : null;
+    if (!user?.accountId || !device) return this.needsSetup(userId, input.space);
+    const expiresAt = new Date(plan.expiresAt);
+    if (expiresAt.getTime() <= this.d.now().getTime()) {
+      return {
+        decision: 'block',
+        reasons: ['That price is too old to pay. Ask me for a fresh one.'],
+      };
+    }
+    const id = newId('apr');
+    const ph = payPlanHash(plan);
+    const facts = payApprovalFacts(plan);
+    const reason = 'paying another agent requires Face ID approval';
+    await this.d.approvals.create({
+      id,
+      userId,
+      botId: null,
+      kind: 'pay_agent',
+      plan,
+      title: 'Pay the other agent',
+      amountDisplay: payAmountDisplay(plan),
+      amountMicros: 0n,
+      facts,
+      signerId: user.accountId,
+      receiverId: plan.payee,
+      actions: [],
+      nonce: '0',
+      maxBlockHeight: '0',
+      expiresAt,
+      status: 'pending',
+      planHash: ph,
+      cardTokenHash: input.fromCard.tokenHash,
+      challenge: randomToken(32),
+      approvalHash: approvalHash({
+        id,
+        action: payApprovalAction(plan),
+        expiresAt: expiresAt.toISOString(),
+        planHash: ph,
+      }),
+      cardId: input.fromCard.id,
+    });
+    await this.d.guardDecisions.record({
+      userId,
+      approvalId: id,
+      plan,
+      decision: 'allow_with_approval',
+      reasons: [reason],
+    });
+    await this.d.mood.on(userId, 'approval_created');
+    await this.d.cards.update(input.fromCard.id, {
+      kind: 'approval',
+      approvalId: id,
+      state: 'ready',
+      type: 'pay_agent',
+      title: 'Pay the other agent',
+      lines: facts.map((f) => ({ label: f.label.slice(0, 40), value: f.value })),
+      buttons: APPROVE_BUTTONS,
+      expiresAt,
+      tokenExpiresAt: expiresAt,
+    });
+    return {
+      decision: 'allow_with_approval',
+      approvalId: id,
+      cardToken: '',
+      url: '',
+      reasons: [reason],
+    };
+  }
+
   // ---------- card-token authenticated operations ----------
 
   private async load(
@@ -1606,6 +1707,9 @@ export class ApprovalService {
     // A tool grant is not a price: an expired access card is not renewed behind the
     // user's back. The bot asks again and the user gets a fresh card with a fresh yes.
     if (plan.kind === 'grant_bot') return null;
+    // A pay_agent card is priced: renewing it would mint a card for a stale price.
+    // pay_agent plans are PayAgentPlan, outside the IntentPlan union this row casts to.
+    if ((plan.kind as string) === 'pay_agent') return null;
     const price = this.nearUsdFromRow(row);
     const r = await this.createMoneyApproval({
       userId: row.userId,
@@ -1996,14 +2100,18 @@ export class ApprovalService {
     row: ApprovalRow,
     body: { signedDelegateAction: string } | { planSignature: string },
   ): Promise<{ status: string }> {
-    return row.kind === 'create_bot' || row.kind === 'write' || row.kind === 'grant_bot'
+    return row.kind === 'create_bot' ||
+      row.kind === 'write' ||
+      row.kind === 'grant_bot' ||
+      row.kind === 'pay_agent'
       ? this.submitPlanSigned(row, body)
       : this.submitMoney(row, body);
   }
 
   /**
-   * create_bot, write and grant_bot approvals: plain device signature over the plan
-   * message, no chain.
+   * create_bot, write, grant_bot and pay_agent approvals: plain device signature over
+   * the plan message, no NEAR action. pay_agent still settles on chain, through the
+   * payer started below.
    */
   private async submitPlanSigned(
     row: ApprovalRow,
@@ -2088,6 +2196,36 @@ export class ApprovalService {
       await this.d.approvals.transition(row.id, row.kind, 'signed', 'settled', 'unfrozen');
       await this.d.mood.on(row.userId, 'approval_settled');
       await this.updateCard(row.id, 'done', "unfrozen. you're back.");
+      return { status: 'settled' };
+    }
+    // pay_agent: the payer starts here, after the signature over this plan hash
+    // verified. It is the only place a payment starts off a card press.
+    if (row.kind === 'pay_agent') {
+      let paid: { ok: true } | { ok: false; reason: string };
+      try {
+        paid = (await this.d.onPayApproved?.(row)) ?? {
+          ok: false,
+          reason: 'nothing here can start the payment, so I sent nothing.',
+        };
+      } catch (e) {
+        this.d.log.error({ approvalId: row.id, err: (e as Error).name }, 'payer start failed');
+        paid = { ok: false, reason: "the payment didn't start, so I sent nothing." };
+      }
+      if (!paid.ok) {
+        await this.d.approvals.transition(
+          row.id,
+          row.kind,
+          'signed',
+          'failed',
+          'payment refused',
+          {},
+          { error: paid.reason.slice(0, 120) },
+        );
+        await this.d.mood.on(row.userId, 'approval_failed');
+        await this.updateCard(row.id, 'failed', paid.reason.slice(0, 120));
+        return { status: 'failed' };
+      }
+      await this.d.approvals.transition(row.id, row.kind, 'signed', 'settled', 'payment settled');
       return { status: 'settled' };
     }
     // write: execute in the outside app now, exactly once, after Face ID.
