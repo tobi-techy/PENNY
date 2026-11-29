@@ -146,20 +146,15 @@ describe('x402 pay: a boot that can spend is checked before it serves anything',
     expect(problems[0]).toContain('X402_PAY_SCRIPT');
   });
 
-  test('a credential above 0 is refused, because the payer signs with credential 0 only', async () => {
-    // `services/x402/src/shared.mjs` `loadSigner` calls
-    // `getAccountSigningKey(0, 0, 0)`, so the child signs with the seed's
-    // credential-0 key whatever credential it is handed. A build on another
-    // credential would name one account and sign for another.
+  test('a credential above 0 boots, since the child signs at the index it is handed', async () => {
+    // `services/x402/src/shared.mjs` `loadSigner` derives its key at
+    // `PENNY_X402_PAYER_CREDENTIAL`, and the funded payer sits on credential 1, so
+    // the boot must hand the index over rather than refuse it.
     const { env, deps } = build({ X402_PAYER_CREDENTIAL: '1' });
-    const problems = await payBootProblems(env, { ...deps, quote: quote('500000') });
-
-    expect(problems).toHaveLength(1);
-    expect(problems[0]).toContain('X402_PAYER_CREDENTIAL is 1');
-    expect(problems[0]).toContain('credential 0');
+    expect(await payBootProblems(env, { ...deps, quote: quote('500000') })).toEqual([]);
   });
 
-  test('a payer account named explicitly boots, since it signs on credential 0', async () => {
+  test('a payer account named explicitly boots', async () => {
     const { env, deps } = build({ X402_PAYER_ACCOUNT: '3ewJpdm' });
     expect(await payBootProblems(env, { ...deps, quote: quote('500000') })).toEqual([]);
   });
