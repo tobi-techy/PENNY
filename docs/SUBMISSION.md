@@ -8,6 +8,8 @@ Every claim below has a live URL, a transaction hash, or a test behind it. Every
 
 **Filling in the entry form?** Use [`SUBMISSION-FORM.md`](SUBMISSION-FORM.md): one paste-ready answer per form field, in the form's order. This page is the long read behind those answers.
 
+**The receipts are in [`CONCORDIUM_PROOF.md`](../CONCORDIUM_PROOF.md)** — the machine-generated record of what each of the four agents has on Concordium testnet: its register transaction, the card-pin transaction and the SHA-256 the pin anchored, the card URL it pinned, and the CIS-8 binding. Read it beside this page: here is the argument, there is the chain.
+
 ---
 
 ## 1. The problem
@@ -32,10 +34,13 @@ No setup, no wallet:
 
 | Open this | You should see |
 | --- | --- |
-| [`penny-passport.vercel.app`](https://penny-passport.vercel.app/) | Four agents, one owner account, one badge each |
+| [`penny-passport.vercel.app/agents/`](https://penny-passport.vercel.app/agents/) | Four agents, one owner account, one badge each |
 | [`…/agents/penny`](https://penny-passport.vercel.app/agents/penny) | Card SHA-256, the on-chain pin, and links to every transaction |
+| [`…/agents/index.json`](https://penny-passport.vercel.app/agents/index.json) | The same crew as JSON: token ids, badges, card URLs and card hashes |
 | [Badge check for `JyP9Wd81dn3JwiAs6agks`](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Wd81dn3JwiAs6agks?network=testnet) | `"badge_valid": true`, every sub-check `true` |
 | [The owner account on CCDExplorer](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT) | Registration and card-pin transactions, in order |
+
+Those pages are static files in `apps/engine/public-static/`, deployed to Vercel and reachable with no account. Hosting is the one part of this that leans on a third party we do not control, so it is worth saying plainly: the pages are a Vercel deployment, not a promise of permanence. The durable half is the chain record — the account pinned the card URL and its hash, so a host that went away would take the badge down with it and the registry would say so on the next check.
 
 Then prove the pin is real, without trusting us:
 
@@ -75,7 +80,9 @@ Each badge check returns `issues: []` and every sub-check true: `on_chain_agent_
 
 ### Registration and card pins
 
-Owner account: [`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT). Both explorers render client-side and answer `200` for any hash, a nonexistent one included, so a page that loads is not evidence. The hashes below are the registry's own records and the values in `CONCORDIUM_PROOF.md`; each should open on sender `3ewJ…` with a finalised status.
+Owner account: [`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`](https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT). Every link in this section was fetched on 28 November 2026 and each one opens on the transaction it names. The status code is not the check — CCDExplorer answers `200` for any hash, a nonexistent one included — but its pages are server-rendered, so the body is: a real hash shows the block height, timestamp, sender and the contract function, and a nonexistent one renders "Can't find the transaction at `<hash>` on testnet" instead. CCDScan renders in the browser, so the same account appears there only with JavaScript on; checked in a browser, it shows the owner account with a balance and 27 transactions.
+
+What the pin transactions themselves show is the part that needs no trust in our host: `setAgentURI` carries the card URL in `agent_uri` and the pinned digest in `metadata_hash`, whose bytes are exactly the SHA-256 above. Read the hash off the chain and the passport's copy of it is a convenience.
 
 | Agent | Register | Card pin |
 | --- | --- | --- |
@@ -93,7 +100,7 @@ Resolved live: `owner_of_key` returns the owner account, `status: Active`, and m
 
 ## 5. What is unusual about this build
 
-**The card bytes are the arrow of trust.** A card's SHA-256 is pinned on chain and our passport serves the file verbatim — and **returns `503` rather than serve bytes that no longer match the pin** (`apps/engine/src/passport/routes.ts`). A verifier that silently passes a changed card is worse than no verifier.
+**The card bytes are the arrow of trust.** A card's SHA-256 is pinned on chain and the passport serves the file verbatim. The engine's own passport route will not serve a card whose bytes no longer hash to the pin — it answers `503` instead (`apps/engine/src/passport/routes.ts:82`). The public host is a static Vercel deployment of that route's output, so a deployed byte mismatch cannot be caught at the host; it is caught instead by the registry, whose badge check re-fetches the card and returns `hash_matches_on_chain: false`, turning `badge_valid` false on the next call. A verifier that silently passes a changed card is worse than no verifier, so that failure is designed to be visible rather than quiet.
 
 **The evidence is regenerated, not written down.** `CONCORDIUM_PROOF.md` is produced by `scripts/concordium/verify.mjs`, which pulls the registry's own `URIUpdated` event log for each token and checks that the recorded pin is the latest event, that the URI it carried is the configured URL, and that the hash it anchored is the configured hash. Building it caught a real stale hash in our own config that had survived a re-pin.
 
@@ -113,22 +120,49 @@ Built in `services/x402/`, deliberately outside the Bun workspace so `@concordiu
 - A **paying client** that signs a sponsored transfer, enforces its own per-payment cap, and never broadcasts.
 - **`quote_agent_service` inside the conversation.** Penny asks a peer what it charges and says so in plain words, by doing the real 402 handshake. Read-only, so it is safe on any turn; gated by `X402_QUOTE` (default off) and offered only to Penny. Against the running seller it reports 0.5 CCD, paid to Guard's on-chain wallet, for "Guard reviews a plan, a contract, or a counterparty and returns a risk note."
 
-The seller is not deployed to a public URL, so there is nothing for a judge to `curl`. What exists is the code, the recorded 402 exchange in `docs/CONCORDIUM-AGENT-PAYMENTS.md`, and the run sheet in `docs/DEMO.md`. That payments document's blocker section is dated 16 November and predates the identity issued on 28 November; where the two disagree, this one is current.
+The seller runs locally; there is no public URL for a judge to `curl`. What a judge can check is the two settled transactions and the refusal beside them, all recorded in [`docs/x402-settlement-evidence.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/docs/x402-settlement-evidence.json) and both readable from the chain. The recorded 402 exchange stays in `docs/CONCORDIUM-AGENT-PAYMENTS.md`, and the run sheet is `docs/DEMO.md`. That payments document's blocker section is dated 16 November and predates the identity issued on 28 November; where the two disagree, this one is current.
 
-### Settlement: pending
+### Settlement: two payments, both finalised on testnet
 
-No agent-to-agent payment has settled yet, so we do not claim one. The last observed failure was x402 rule 9, `sponsor_as_sender`: the sponsor must be neither payer nor payee, and the testnet setup had one account acting as all three. Closing it needs three distinct funded accounts, and on 28 November two of them arrived: a fresh testnet identity was issued against `ipIdentity 0` and two payer credentials deployed from it ([`d06d45d5`](https://ccdexplorer.io/testnet/transaction/d06d45d5225f77af2904e2b8291d7dd8593bcd092c3660c367c0533599cb8fee), [`6c9f333a`](https://ccdexplorer.io/testnet/transaction/6c9f333acc0cbe276dc3e6b71939c06ef8c53861513ea32db30bd98ceddea4cb)). What is still missing is registration: the payer must own a badged agent, because `payerHasBadge` (`services/x402/src/server.mjs:94`) gates on `check_account_badges(owner_account)`. The run sheet in `docs/DEMO.md` names the exact environment, and its Beat 4 gates on the settled hash alone.
+Two x402 payments have settled on Concordium testnet, and the same endpoint refused an unbadged buyer at the same price without moving anything. Every figure below was read from chain state, not from our own logs.
 
-<!-- SETTLEMENT-SLOT: replace this block with the settled transaction, then delete this note. -->
+Same payer, same payee, same facilitator, two entry points. `d46d701a…` was made by `services/x402/src/pay.mjs` run as a script. `2f264730…` was made by the approve press on a drawn card: the card came from the live 402, the press re-read the payee's badge and then spawned that same payer script. The recorded run drove the shipping press handler through a harness where the money path was real — the quote over HTTP, the registry read, the payer script, the settlement — and the surroundings were not: the message port in memory instead of iMessage, an in-process PGlite database instead of the deployed Postgres, and the fake chain, invest, market and model dependencies the engine's test helper wires. That harness is `apps/engine/scripts/x402-live-press.ts` on `penn-3-trust-surface`; the recorded run predates the commit that moved it there, which is why `guardPress.what` in the evidence still names its earlier `apps/engine/test/` path.
 
-> **Settlement transaction — awaiting evidence.**
->
-> - Transaction: _pending_
-> - CCDExplorer: _pending_
-> - Payer → payee: _pending_
-> - Amount: 500,000 atomic CCD (0.5 CCD)
+| | Script entry (`pay.mjs`) | Press entry (approval card) |
+| --- | --- | --- |
+| Transaction | [`d46d701a…08f837`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837) | [`2f264730…6728f`](https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f) |
+| Status | `finalized`, `outcome: success`, block `da3b44f3…4d99` | `finalized`, `outcome: success`, block `f7f9c25d…2f95` |
+| Payer → payee | `4NmiXhDn…TFFFe` → `3ewJGpdg…dpujfT` | `4NmiXhDn…TFFFe` → `3ewJGpdg…dpujfT` |
+| Amount | 500,000 atomic CCD (0.5 CCD) | 500,000 atomic CCD (0.5 CCD) |
+| Payer's fee | `0` | `0` |
+| Sponsor charged | 5,373,126 atomic CCD | 5,380,604 atomic CCD |
 
-Paying from inside the conversation is deliberately **not** wired. Every money move in Penny goes Guard → approval card → NEP-366 delegate action, and x402 has no plan kind in that model yet. Adding a spend path that skipped Guard would have made the demo look better and broken the rule that the model never moves money.
+The full addresses, because a row of ellipses is not evidence: payer `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe`, payee `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, sponsor `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9`.
+
+The explorer page is for a human. For a sceptic, the chain's own wallet proxy answers for a hash in one request and returns the amount, both addresses, the sponsor, the block it finalised in and `status: finalized`:
+
+```bash
+curl -s https://wallet-proxy.testnet.concordium.com/v0/submissionStatus/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837
+curl -s https://wallet-proxy.testnet.concordium.com/v0/submissionStatus/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f
+```
+
+Read the body, not the status code. CCDExplorer answers `200` for a hash that does not exist and its page says "Can't find the transaction"; this endpoint has no such page, because the answer is the chain's own summary or nothing. The second line returns the same shape with `cost: "0"` for the sender and `sponsor.cost: "5380604"`.
+
+**The script entry proves the rail.** The seller answered `402` with requirements rather than a constant: 500,000 atomic CCD at the registry's published price, `payTo` read from Guard's on-chain `agentWallet`, `feePayer` set to the sponsor. The client signed a sponsored transfer under its own per-payment cap and did not broadcast it. The facilitator settled it, and the chain shows the buyer paying the price and no fee of its own while a separate account paid the fee — and that sponsor is neither the payer nor the payee, which is x402 rule 9.
+
+**The press entry proves the same rail entered through the approval path.** The card was drawn from the live 402 and read `Price: 0.5 CCD`, the resolved payee, Guard's badge (`Agent badge: Penny · JyP9Wd81dn3JwiAs6agks`), the CAIP-2 network, `Most I can send: 1 CCD per payment` from `X402_MAX_CCD`, and `Before it pays: I only pay agents whose badge is valid now — checked 20:20 UTC`. The press re-read that badge at press time, refused unless the state was `valid`, and only then spawned the same payer script; the card came back `result: Paid the other agent` with the hash in the thread. The drawn card's lines, the submission status and the seller's own gate log (`badge gate: 4NmiXhD… -> verified (1 agents)`) are recorded under `guardPress` in [`docs/x402-settlement-evidence.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/docs/x402-settlement-evidence.json).
+
+**Why the seller let this payer through.** The gate is a badge, not a balance. The payer owns exactly one agent — token 1560, badge [`JyP9ULhEh2TBwC1YG3JdN`](https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9ULhEh2TBwC1YG3JdN?network=testnet) — whose pinned card is [`agents/buyer/agent-card.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/agents/buyer/agent-card.json), served bytes hashing to `e606b125…05fa`; `check_account_badges` re-fetches it and returns `badge_valid: true` with every sub-check true, including `hash_matches_on_chain`. The payer is badged in its own right, not just funded: `check_account_badges` for `4NmiXhD…` answers `agent_count: 1` and `summary.valid: 1`, and `agent_of` on token 1560 reports owner and `agent_wallet` both `4NmiXhD…`, `status: Active`, registered `2026-11-28T19:30:19Z`. Both of those are live registry calls rather than lines in the evidence file, so make them yourself: `tools/call check_account_badges` with `{"owner_account": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe", "network": "testnet"}`, and `agent_of` with `{"token_id": "1560", "network": "testnet"}`. Guard's payer gate reads exactly that count (`payerHasBadge` in `services/x402/src/server.mjs`, line 87 on `x402-settlement-proof`), so this account passes it — the gate is satisfied rather than untested. A third account, funded with the same 20,000 CCD and owning no agent, called the same URL at the same price and got `403 verified_badge_required` with no settlement header and no transaction; its balance was unchanged. The three accounts are recorded in [`config/concordium-testnet-accounts.json`](https://github.com/tobi-techy/penny/blob/x402-settlement-proof/config/concordium-testnet-accounts.json): sponsor, payer and control, credentials 0, 1 and 2 of one testnet identity issued against `ipIdentity 0`.
+
+**One constraint on the card, because it is on chain.** That card's `agent_uri` is a raw GitHub URL on the branch it was proven from: `https://raw.githubusercontent.com/tobi-techy/penny/x402-settlement-proof/agents/buyer/agent-card.json`. Every pin is an on-chain record and the pin history cannot be rewritten, but the current `agent_uri` is not immutable: the owner can re-pin it with another `setAgentURI` transaction at any time. While this pin stands the registry re-fetches that URL on every badge check, so deleting or renaming the branch would 404 the card and could turn this badge invalid on the next read — until someone re-pins it. The branch has to outlive the submission. The same holds for `docs/x402-settlement-evidence.json` and `config/concordium-testnet-accounts.json`, which are cited from this branch too.
+
+**What this proves.** An x402 payment settled for the registry's published 0.5 CCD price, twice, through two different entry points; the payer paid that price and no fee of its own each time; a separate account paid the fee each time; the same endpoint refused an unbadged payer without taking anything. Ten assertions cover the script entry and the refusal — `payerDebited`, `payeeCredited`, `sponsorPaidFee`, `payerIsNotPayee`, `payerIsNotSponsor`, `settled`, `payerPaidNoFee`, `sponsorChargedOnChain`, `refusalRefused`, `refusalMovedNothing` — all true in that file.
+
+**What it does not prove.** Payer and sponsor are separate accounts, and a third account with no agent was refused, but one operator holds all of them and one identity issued all three credentials: this demonstrates the approval path and the rail, not trade between independent parties. That sentence does not soften because the press worked. The seller's refusals hold on the passing path too — but both live presses took the passing path, and the rotation and multi-accept refusals are unit-tested only (`services/x402/test/payee-gate.mjs`). And `payTo` is Guard's owner account, which we hold — the seller is us.
+
+**What can be rerun today, and what cannot.** The press transaction is on chain and its record is in the evidence file, but the press itself ran from a local integration of PR #28 and PR #30 that exists on one machine and was never pushed. A judge can rerun the script entry today from `x402-settlement-proof` (PR #30); the press entry becomes reproducible only once #28 and #30 are merged, because the engine press is on #28 and the credential parameter it needs is on #30.
+
+**Which branch the press is on.** The engine press is PR #28 (`apps/engine/src/x402/payer.ts`, `plan.ts`): a pay plan that re-reads the payee's badge at press time, refuses unless it is `valid`, then spawns the same payer script and reports `settled`, `refused` or `unknown`. PR #30 is the settlement branch, and it is where `PENNY_X402_PAYER_CREDENTIAL` exists, because `droid/add-concordium` derives the signing key for credential 0 only (`services/x402/src/shared.mjs:52`) and the payer is credential 1. Neither branch settles from the press alone — #28's press calls a payer script that still signs as credential 0, and #30 has the script but not the card — which is why the recorded press ran from both combined. There is no signed approval artefact for a pay plan yet, and that gap is named in PR #28 rather than papered over here.
 
 ## 7. What is testnet or a stand-in
 
@@ -137,6 +171,7 @@ Paying from inside the conversation is deliberately **not** wired. Every money m
 - **The seller.** We operate Guard. It is genuinely open to any badged agent, but it is not an independent third party.
 - **The NEAR identity.** The account bound through CIS-8 is Penny's **relayer operator** account, not a user wallet. `near_account` is recorded on chain so this cannot be mistaken later.
 - **The `payTo` address.** Resolved live from Guard's CIS-8004 `agentWallet`, which today returns the owner account: `get_agent_wallet` answers `3ewJ…` for tokens 1169 and 1170. A dedicated agent wallet is a build step, not a claim.
+- **Three accounts, one identity.** The sponsor, the payer and the control account in §6 are credentials 0, 1 and 2 of the same testnet identity, issued on 28 November against `ipIdentity 0` and recorded in `config/concordium-testnet-accounts.json` — not the earlier pilot identity whose credential-1 account appears in the demo run sheet as superseded. Three credentials from one seed file means three addresses we operate: the sponsor-must-not-be-payer rule holds on chain, not between independent parties. x402 rule 9 — a sponsor that is neither payer nor payee — is therefore satisfied by distinct *addresses* on chain, not by three independent parties. A production deployment gives each role its own identity; that is an ops run, not new code.
 
 ## 8. Path to production
 
@@ -145,7 +180,7 @@ Production means one mainnet owner account created with a production Concordium 
 1. **Mainnet registration run.** The scripts are parameterised by network; this is an ops run, not new code.
 2. **Owner key management.** The owner key is currently derived from a local seed file with `0600` permissions, and the registration scripts hold it and sign with it — `loadSeed()` reads the seed (`scripts/concordium/register.mjs:50`), `ConcordiumHdWallet.fromHex` derives keys from it (`:441`), and `sdk.signTransaction` signs in-process (`:147`). Production needs an HSM or managed signer with rotation, and a signatures-only interface so the operator key never lives on the signing machine. The registry's `build_*` MCP tools return unsigned payloads, so that boundary is a wiring change; it is not in place today.
 3. **Resolver monitoring.** Badge checks sit in a payment path. The refuse-on-failure policy is implemented; it needs alerting.
-4. **A badged payer.** The two payer credentials exist; the fifth agent registration does not. Then a real settled agent-to-agent payment with the hash in §6.
+4. **Payer identities for real.** One identity currently holds the sponsor, payer and control credentials, so the payment in §6 proves the rail, not a market. Production gives each counterparty its own identity-backed account and badge; the code already takes the credential and the address as configuration.
 5. **A policy that blocks false badge claims.** A badge proves control of an owner account, not good behaviour. Penny must refuse a counterparty whose badge does not resolve, and say why.
 
 On money: NEAR stays the settlement rail and no user funds or keys move to Concordium. Concordium carries identity, the cross-chain binding, and payment between agents for services.
@@ -154,7 +189,7 @@ On regulation: we do **not** claim EU AI Act compliance. Penny's append-only app
 
 ## 9. Honest limitations
 
-- The x402 payment loop is proven to the point of settlement, not through it (§6).
+- The x402 payment loop is proven through settlement twice, with hashes in §6: once from `pay.mjs`, once through the approve press on a drawn card. The press that produced the second hash ran from a local combination of PR #28 and PR #30 that was never pushed, so it is not reproducible from a merged tree yet; the `pay.mjs` path is.
 - No user-facing money has ever moved through Concordium, and none will; that is deliberate.
 - The registry labels the bound key's scheme `solana-ed25519` because it is an ed25519 key. It is the same key shape NEAR uses; the namespace `near:testnet` is recorded on chain beside it so the binding cannot be misread.
 - Nothing here has been audited. Four agents and one owner account is a demonstration of the mechanism, not a fleet.
