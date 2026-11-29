@@ -26,7 +26,6 @@
 import { serve } from '@hono/node-server';
 import {
   CONCORDIUM_TESTNET_CAIP2,
-  getConcordiumGrpcUrl,
   parseGrpcUrl,
   toConcordiumFacilitatorSigner,
 } from '@x402/concordium';
@@ -38,7 +37,7 @@ import { fetchPublished, matchIssued } from './quote.mjs';
 import {
   accountForCredential,
   CAIP2,
-  GRPC,
+  grpcEndpoint,
   loadSigner,
   NETWORK,
   readRegistryConfig,
@@ -54,7 +53,9 @@ const config = readRegistryConfig();
 const sponsor = process.env.PENNY_X402_SPONSOR ?? config.ownerAccount;
 const network = NETWORK === 'mainnet' ? CAIP2.mainnet : CONCORDIUM_TESTNET_CAIP2;
 
-const { signer: accountSigner, credential } = await loadSigner();
+// allowOverride: false — this process signs as its sponsor, not as the payer, so
+// an inherited PENNY_X402_PAYER must not decide which account it is checked against.
+const { signer: accountSigner, credential } = await loadSigner({ allowOverride: false });
 
 // The facilitator sponsors with the credential this process signs with, so a
 // mismatch here would submit an unsigned transfer and fail after the payer had
@@ -71,9 +72,7 @@ if (controlled !== sponsor) {
       'set PENNY_X402_PAYER_CREDENTIAL to the credential that owns the sponsor account',
   );
 }
-const [host, port] = parseGrpcUrl(
-  process.env.PENNY_X402_GRPC ?? GRPC[NETWORK] ?? getConcordiumGrpcUrl(network),
-);
+const [host, port] = parseGrpcUrl(grpcEndpoint());
 
 // The sponsor is the owner account. It pays network fees, never the transfer
 // itself, and only for transfers whose recipient, amount, asset and expiry all

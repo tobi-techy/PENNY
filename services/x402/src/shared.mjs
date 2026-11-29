@@ -28,6 +28,22 @@ export const GRPC = {
   mainnet: 'grpc.mainnet.concordium.software:20000',
 };
 
+/**
+ * The `host:port` this process reads the chain from.
+ *
+ * PENNY_X402_GRPC comes first so a run can point at its own node; the defaults are
+ * only what happens when nobody did. Both callers that read accounts (this tree's
+ * ownership check and the facilitator) go through here, because a validation read
+ * against a node the run did not configure fails for a reason that has nothing to
+ * do with the credential.
+ */
+export function grpcEndpoint(network = NETWORK) {
+  // A blank setting is a shell or env-file slip, not a request to read nothing.
+  const configured = process.env.PENNY_X402_GRPC?.trim() || GRPC[network];
+  if (!configured) throw new Error(`no gRPC endpoint for network "${network}"`);
+  return configured.replace(/^https?:\/\//, '');
+}
+
 /** The public registry config: owner account, agents, badges, card pins. */
 export function readRegistryConfig() {
   const path = join(REPO, 'config/concordium-agents.json');
@@ -108,24 +124,165 @@ export function accountForCredential(credential = CREDENTIAL, { allowOverride = 
 }
 
 /**
+ * Exit code for a credential that does not own the account it was told to sign as.
+ */
+export const PAYER_ACCOUNT_MISMATCH_EXIT = 4;
+
+/** How many credentials of the identity to try when the named one does not fit. */
+const CREDENTIAL_SCAN = 8;
+
+export class PayerAccountMismatch extends Error {
+  constructor(message, detail) {
+    super(message);
+    this.name = 'PayerAccountMismatch';
+    this.detail = detail;
+    this.exitCode = PAYER_ACCOUNT_MISMATCH_EXIT;
+  }
+}
+
+/**
+ * Every Ed25519 key an account accepts on chain, with the credential index each
+ * belongs to.
+ *
+ * This is the only thing that binds a key to an address: the seed says which key
+ * each credential derives, and the chain says which account accepts it. The public
+ * account facts record the credential-to-address mapping the provisioning run
+ * *intended*, which is exactly what a wrong PENNY_X402_PAYER contradicts.
+ */
+export async function accountKeysOnChain(address, { network = NETWORK } = {}) {
+  const [host, port] = grpcEndpoint(network).split(':');
+  const sdk = await import('@concordium/web-sdk');
+  const client = new sdk.ConcordiumGRPCWebClient(`https://${host}`, Number(port) || 20000, {
+    timeout: 15000,
+  });
+  try {
+    const info = await client.getAccountInfo(sdk.AccountAddress.fromBase58(address));
+    const entries =
+      typeof info.accountCredentials.entries === 'function'
+        ? [...info.accountCredentials.entries()]
+        : Object.entries(info.accountCredentials);
+    return entries.map(([index, cred]) => ({
+      credential: Number(index),
+      verifyKeys: Object.values(cred.value.contents.credentialPublicKeys.keys).map(
+        (k) => k.verifyKey,
+      ),
+    }));
+  } finally {
+    client.close?.();
+  }
+}
+
+/**
+ * Refuse unless the seed's credential derives a key the named account accepts.
+ *
+ * An account and a credential that disagree used to sign with the wrong key and die
+ * at verify, mid-press, as `invalid signature` — after the payer had committed to
+ * the transfer. So the check runs before any signer is built, and its message names
+ * both addresses and the index that would have worked.
+ */
+export function assertCredentialOwns({
+  address,
+  credential,
+  publicKeyAt,
+  keysByCredential,
+  namedBy = 'PENNY_X402_PAYER',
+}) {
+  const publicKey = publicKeyAt(credential);
+  if (keysByCredential.some((c) => c.verifyKeys.includes(publicKey))) {
+    return { credential, address };
+  }
+  const owners = [];
+  for (let i = 0; i < CREDENTIAL_SCAN; i += 1) {
+    if (i !== credential) {
+      const candidate = publicKeyAt(i);
+      if (keysByCredential.some((c) => c.verifyKeys.includes(candidate))) owners.push(i);
+    }
+  }
+  // Where this credential really signs, ignoring the claim being checked.
+  let signsAs = null;
+  try {
+    signsAs = accountForCredential(credential, { allowOverride: false });
+  } catch {
+    signsAs = null;
+  }
+  const controls = owners.length
+    ? `credential ${owners.join(' or ')} of this seed does`
+    : 'no credential of this seed does';
+  const instead =
+    signsAs && signsAs.address !== address
+      ? ` credential ${credential} signs as ${signsAs.address} (${signsAs.source}).`
+      : '';
+  // The engine stores only the first 120 characters of this reason on the approval
+  // card, and the card is where a person meets this. So the first clause carries the
+  // address, the index and the setting that fixes it, and everything a shell reader
+  // needs follows.
+  const first = owners.length
+    ? `credential ${credential} does not control ${address} — set X402_PAYER_CREDENTIAL=${owners[0]}.`
+    : `credential ${credential} does not control ${address} — no credential of this seed does.`;
+  const second = owners.length
+    ? ` Running this service directly, the same setting is PENNY_X402_PAYER_CREDENTIAL=${owners[0]}.`
+    : ' PENNY_X402_PAYER_CREDENTIAL picks a credential; it cannot create one.';
+  throw new PayerAccountMismatch(
+    `${first} ${namedBy} names that account; ${controls}${instead} Nothing was signed.${second}`,
+    { address, credential, owners, signsAs: signsAs?.address ?? null },
+  );
+}
+
+/**
  * The signing key for CREDENTIAL, derived from the gitignored seed.
  *
  * getAccountSigningKey takes (identityProviderIndex, identityIndex,
  * credentialCounter). Passing the credential number in the identity-index slot
  * derives a key that does not match the deployed credential.
  *
+ * The credential and the account are checked against each other here, on chain,
+ * before the signer exists: deriving a key says nothing about the account it
+ * opens, and the engine's copy of this promise was the reason a wrong credential
+ * looked like a bad signature instead of a bad setting.
+ *
  * Testnet only. Nothing here is ever logged: callers that need the key pass it
  * straight into a signer and never into a message.
+ *
+ * `allowOverride` decides which account this credential is checked against. The
+ * payer path takes PENNY_X402_PAYER at its word, because that is the account the
+ * run asked to sign as and the check exists to contradict it. The facilitator is
+ * the other case: its own sponsor is what it must match, and the payer's claim has
+ * no business deciding whether a sponsor is valid, so it passes false.
  */
-export function loadSigner() {
+export async function loadSigner({
+  readAccountKeys = accountKeysOnChain,
+  allowOverride = true,
+} = {}) {
   const seedPath = process.env.PENNY_CONCORDIUM_SEED ?? join(REPO, '.concordium/seed.txt');
   if (!existsSync(seedPath)) {
     throw new Error('no Concordium seed; set PENNY_CONCORDIUM_SEED or run the account stage');
   }
   const seed = readFileSync(seedPath, 'utf8').trim();
-  return import('@concordium/web-sdk').then((sdk) => {
-    const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
-    const keyHex = wallet.getAccountSigningKey(0, 0, CREDENTIAL).toString('hex');
-    return { signer: sdk.buildBasicAccountSigner(keyHex), sdk, credential: CREDENTIAL };
+  const sdk = await import('@concordium/web-sdk');
+  const wallet = sdk.ConcordiumHdWallet.fromHex(seed, 'Testnet');
+  const publicKeyAt = (index) => wallet.getAccountPublicKey(0, 0, index).toString('hex');
+  const account = accountForCredential(CREDENTIAL, { allowOverride });
+  let keysByCredential;
+  try {
+    keysByCredential = await readAccountKeys(account.address);
+  } catch (e) {
+    throw new Error(
+      `cannot check credential ${CREDENTIAL} against ${account.address}: the account could not be ` +
+        `read from the chain (${e.message}); a press needs the chain anyway`,
+    );
+  }
+  assertCredentialOwns({
+    address: account.address,
+    credential: CREDENTIAL,
+    publicKeyAt,
+    keysByCredential,
+    namedBy: account.source,
   });
+  const keyHex = wallet.getAccountSigningKey(0, 0, CREDENTIAL).toString('hex');
+  return {
+    signer: sdk.buildBasicAccountSigner(keyHex),
+    sdk,
+    credential: CREDENTIAL,
+    account: account.address,
+  };
 }

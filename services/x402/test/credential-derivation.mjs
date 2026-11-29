@@ -52,7 +52,13 @@ test('the service signer takes its credential from PENNY_X402_PAYER_CREDENTIAL',
   const loadedBy = async (credential) => {
     process.env.PENNY_X402_PAYER_CREDENTIAL = String(credential);
     const mod = await import(`../src/shared.mjs?credential=${credential}`);
-    const loaded = await mod.loadSigner();
+    const loaded = await mod.loadSigner({
+      // The account key the seed's credential derives, so the account check passes
+      // offline: this test is about which variable the signer reads, not the chain.
+      readAccountKeys: async () => [
+        { credential, verifyKeys: [wallet.getAccountPublicKey(0, 0, credential).toString('hex')] },
+      ],
+    });
     return loaded.credential;
   };
 
