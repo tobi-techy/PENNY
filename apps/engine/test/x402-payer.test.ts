@@ -421,17 +421,67 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     expect(r.reason).toContain('no settlement');
   });
 
-  test('a payer that dies with no report is unknown, with its last line', async () => {
-    const f = fakeSpawn({ stderr: 'Error: unknown credential index\n', code: 2 });
+  test('a payer that named its account and then died is unknown, with its last line', async () => {
+    // The engine always spawns the child with `--json`, and in that mode the
+    // scheme sends its stamped notes to stderr, so the marker is there and not on
+    // stdout.
+    const f = fakeSpawn({
+      stderr:
+        '[12:00:01] payer 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe (credential 1, from config/concordium-testnet-accounts.json)\n[12:00:02] requesting http://localhost:4020/guard/review\nError: socket hang up\n',
+      code: 2,
+    });
     const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
       url: URL,
       amountAtomic: '250000',
     });
 
-    // It may have signed before it died; the card must not claim nothing moved.
+    // It named an account, so it may have signed before it died; the card must not
+    // claim nothing moved.
     expect(r.status).toBe('unknown');
     if (r.status !== 'unknown') throw new Error('unreachable');
-    expect(r.reason).toBe('Error: unknown credential index');
+    expect(r.reason).toBe('Error: socket hang up');
+  });
+
+  test('a seed that cannot sign for the credential is refused naming it, not unknown', async () => {
+    // The child resolves the account behind the credential before it prints the
+    // account it signs as, so it died without reaching a signature.
+    // Node's uncaught-throw form: a source pointer and the offending line above
+    // the error itself, all of which the card must not show as the reason.
+    const f = fakeSpawn({
+      stderr:
+        'file:///workspace/penny/services/x402/src/pay.mjs:112\n  const { signer, credential } = await loadSigner();\n                                        ^\n\nError: credential 1 has no known account; set PENNY_X402_PAYER or run the provisioning script\n    at accountForCredential (file:///shared.mjs:101:9)\n',
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn, credential: '1' })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toBe(
+      'credential 1 has no known account; set PENNY_X402_PAYER or run the provisioning script',
+    );
+  });
+
+  test('a coded error keeps its sentence when the code sits between the name and the colon', async () => {
+    // Node prints `Error [ERR_MODULE_NOT_FOUND]: …` for a missing package, and the
+    // sentence after the code is the only part worth putting on a card.
+    const f = fakeSpawn({
+      stderr:
+        "node:internal/modules/esm/resolve:265\n    throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n    ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package '@concordium/common-sdk' imported from /srv/pay.mjs\n    at packageResolve (node:internal/modules/esm/resolve:265:9)\n",
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn, credential: '1' })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
+
+    expect(r.status).toBe('refused');
+    if (r.status !== 'refused') throw new Error('unreachable');
+    expect(r.reason).toBe(
+      "Cannot find package '@concordium/common-sdk' imported from /srv/pay.mjs",
+    );
   });
 
   test('a payer that never finishes is killed and reported as unknown', async () => {
@@ -484,18 +534,18 @@ describe('x402 payer: a build that may not spend never signs', () => {
     });
   }
 
-  test('a credential above 0 is refused before the child runs', async () => {
-    // The child signs with the seed's credential-0 key whatever it is handed
-    // (`services/x402/src/shared.mjs` `loadSigner`), so any other index would
-    // name one account and sign for another.
+  test("the operator's credential reaches the child instead of a fixed 0", async () => {
+    // `services/x402/src/shared.mjs` `loadSigner` derives its key at
+    // `PENNY_X402_PAYER_CREDENTIAL`, so the index has to cross the boundary or the
+    // child names one account and signs for another.
     const f = fakeSpawn({ stdout: SETTLED_LINES });
-    const d = deps({ spawn: f.spawnFn, credential: '1' });
-    const r = await new X402Payer(d).pay({ url: URL, amountAtomic: '250000' });
+    await new X402Payer(deps({ spawn: f.spawnFn, credential: '1' })).pay({
+      url: URL,
+      amountAtomic: '250000',
+    });
 
-    expect(r.status).toBe('refused');
-    if (r.status !== 'refused') throw new Error('unreachable');
-    expect(r.reason).toContain('credential 0');
-    expect(f.calls).toHaveLength(0);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0]?.env.PENNY_X402_PAYER_CREDENTIAL).toBe('1');
   });
 
   test('a credential that is not a number is refused before the child runs', async () => {
