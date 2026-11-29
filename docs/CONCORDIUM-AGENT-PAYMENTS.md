@@ -136,11 +136,22 @@ Built in `services/x402/`, outside the Bun workspace so it can carry `@concordiu
 
 x402's `exact` scheme refuses a run where the sponsor, the payer, or the payee is the same account as another. One verified identity holds three credentials, so the three roles are three real accounts:
 
-| Role | Credential | Address | What it does |
-| --- | --- | --- | --- |
-| Sponsor | 0 | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` | the facilitator's fee payer |
-| Payer | 1 | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` | pays, and owns the buyer agent token |
-| Unbadged control | 2 | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` | funded, holds no agent token: the badge gate must refuse it |
+| Role | Credential | Address | Ed25519 key, credential 0 on chain | What it does |
+| --- | --- | --- | --- | --- |
+| Sponsor | 0 | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` | `bb1b7659…d95842` | the facilitator's fee payer |
+| Payer | 1 | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` | `5d4cde09…e89897c` | pays, and owns the buyer agent token |
+| Unbadged control | 2 | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` | `ba7d2531…e895f38` | funded, holds no agent token: the badge gate must refuse it |
+
+That last column is the one worth re-deriving before a rerun, because the wrong
+credential is the mistake a rerun makes first. The index is not visible in an address,
+and it is checkable end to end without trusting this table: with the seed,
+`ConcordiumHdWallet.fromHex(seed, 'Testnet').getAccountPublicKey(0, 0, n)` gives
+credential `n`'s Ed25519 key, and it must equal the `verifyKey` under `keys['0']` of
+that account's entry in `getAccountInfo`. Read that way on 29 Nov 2026, credential 0
+is the sponsor, credential 1 the payer, credential 2 the control — so a press must be
+told its credential explicitly (`PENNY_X402_PAYER_CREDENTIAL=1` for the buyer child,
+`X402_PAYER_CREDENTIAL=1` on the engine); the default of 0 signs as the fee payer, and
+the facilitator will not sponsor a transfer whose sender is its own sponsor account.
 
 Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https://ccdexplorer.io/testnet/transaction/b063677c79c7d344c5b896ca640818401b4272e2f75f0fd1e2aac49da5b971cd), payer [`dd1588be…`](https://ccdexplorer.io/testnet/transaction/dd1588bec5ed63971d7b909aeeeab85ab749abed13cf9ddbb74f3b0799ab34fd), control [`aaf9a3df…`](https://ccdexplorer.io/testnet/transaction/aaf9a3df4b3a98c64f2fa513acbc35cefc7091a0ade6043b6cedd6ac95c79127).
 
