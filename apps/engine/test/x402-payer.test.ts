@@ -445,9 +445,11 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
   test('a seed that cannot sign for the credential is refused naming it, not unknown', async () => {
     // The child resolves the account behind the credential before it prints the
     // account it signs as, so it died without reaching a signature.
+    // Node's uncaught-throw form: a source pointer and the offending line above
+    // the error itself, all of which the card must not show as the reason.
     const f = fakeSpawn({
       stderr:
-        'Error: credential 1 has no known account; set PENNY_X402_PAYER or run the provisioning script\n    at accountForCredential (file:///shared.mjs:101:9)\n',
+        'file:///workspace/penny/services/x402/src/pay.mjs:112\n  const { signer, credential } = await loadSigner();\n                                        ^\n\nError: credential 1 has no known account; set PENNY_X402_PAYER or run the provisioning script\n    at accountForCredential (file:///shared.mjs:101:9)\n',
       code: 1,
     });
     const r = await new X402Payer(deps({ spawn: f.spawnFn, credential: '1' })).pay({
@@ -457,8 +459,9 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
 
     expect(r.status).toBe('refused');
     if (r.status !== 'refused') throw new Error('unreachable');
-    expect(r.reason).toContain('credential 1');
-    expect(r.reason).not.toContain('at accountForCredential');
+    expect(r.reason).toBe(
+      'credential 1 has no known account; set PENNY_X402_PAYER or run the provisioning script',
+    );
   });
 
   test('a payer that never finishes is killed and reported as unknown', async () => {

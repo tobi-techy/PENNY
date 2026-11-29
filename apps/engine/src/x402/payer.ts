@@ -230,14 +230,21 @@ function namedPayer(text: string): boolean {
   return false;
 }
 
-/** The child's own sentence from stderr, with the stack frames left out. */
+/**
+ * The child's own sentence from stderr. Node prints a `file:///…/pay.mjs:112` source
+ * pointer and the offending line above an uncaught throw, and neither is the
+ * reason, so the error line wins when there is one.
+ */
 function complaintOf(stderr: string): string | null {
-  for (const raw of stderr.split('\n')) {
-    const line = raw.trim().replace(/^(?:\w*Error|error):\s*/, '');
-    if (!line || line.startsWith('at ')) continue;
-    return line.slice(0, 300);
-  }
-  return null;
+  const lines = stderr
+    .split('\n')
+    .map((raw) => raw.trim())
+    .filter((line) => line && !line.startsWith('at ') && !/^\^+$/.test(line));
+  const line =
+    lines.find((l) => /^\w*Error:/.test(l)) ??
+    lines.find((l) => !/^file:\/\/\S+:\d+(?::\d+)?$/.test(l));
+  if (!line) return null;
+  return line.replace(/^\w*Error:\s*/, '').slice(0, 300);
 }
 
 function pickString(o: Record<string, unknown>, keys: string[]): string | null {
