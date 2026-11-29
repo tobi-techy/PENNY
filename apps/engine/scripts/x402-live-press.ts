@@ -5,8 +5,17 @@
  * must never be able to move money. Everything below is the shipping code — the
  * real quote from a seller over HTTP, the real registry read for the payee's
  * badge, the real `X402Payer` spawning `services/x402/src/pay.mjs`, a real
- * transfer, and the real press route on the card. The only thing that is not
- * real is the message transport, which is the engine's in-memory port.
+ * transfer, and the real press route on the card.
+ *
+ * What is not real is everything `makeEngine` in `test/helpers.ts` fakes: the
+ * database is in-memory PGlite instead of Postgres (`createPgliteDb`), the
+ * message transport is the engine's in-memory `FakeMessaging` port instead of
+ * Spectrum, the chain is `FakeChain`, the invest rail is `FakeInvest`, the market
+ * feed is `FakeMarket`, the embedder is `FakeEmbedder`, and the language model is
+ * a scripted `MockLanguageModelV4` from `scriptedModel` — which is why this
+ * script calls the press route directly rather than asking the model to choose
+ * it. None of those fakes sit on the money path: the quote, the badge read, the
+ * press, and the transfer are shipping code.
  *
  *   PENNY_LIVE_PRESS=1 \
  *   X402_SERVICE_URL=http://127.0.0.1:4020/guard/review \
