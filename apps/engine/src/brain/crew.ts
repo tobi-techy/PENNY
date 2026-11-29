@@ -7,6 +7,7 @@ import { DEFAULT_TIME_ZONE, describeNow } from '../bills/time.ts';
 import type { ConnectorPort } from '../connectors/composio.ts';
 import type { Logger } from '../lib/logger.ts';
 import type { OnboardingService } from '../onboarding.ts';
+import { demoSessionOf } from '../ports/demo-messaging.ts';
 import type { SpaceRef } from '../ports/messaging.ts';
 import type { BotRow, BotsRepo, MessagesRepo } from '../repo/bots.ts';
 import type { UsersRepo } from '../repo/users.ts';
@@ -103,6 +104,10 @@ export type CrewDeps = {
   concordium?: ConcordiumClient;
   /** x402 price checks on a peer agent's paid service; absent when X402_QUOTE is off. */
   x402?: ToolContext['x402'];
+  /** Finance's read-only spend summary; absent in small unit tests. */
+  finance?: import('../finance/summary.ts').FinancePort;
+  /** Adding dollars from another chain; absent in small unit tests. */
+  funding?: ToolContext['funding'];
   botOps: BotOps;
   everyday?: ToolContext['everyday'];
   tracer: Tracer;
@@ -350,6 +355,8 @@ export class Crew {
       market: this.d.market,
       ...(this.d.concordium ? { concordium: this.d.concordium } : {}),
       ...(this.d.x402 ? { x402: this.d.x402 } : {}),
+      ...(this.d.finance ? { finance: this.d.finance } : {}),
+      ...(this.d.funding ? { funding: this.d.funding } : {}),
       botOps: this.d.botOps,
       ...(this.d.followup ? { followup: this.d.followup } : {}),
       ...(this.d.everyday ? { everyday: this.d.everyday } : {}),
@@ -358,7 +365,10 @@ export class Crew {
     let connectorNote = '';
     if (this.d.connectors) {
       try {
-        const extra = await this.d.connectors.toolsFor(userId, bot.slug);
+        const extra = await this.d.connectors.toolsFor(userId, bot.slug, {
+          slug: bot.slug,
+          toolIds: bot.toolIds,
+        });
         Object.assign(tools, extra);
         connectorNote =
           '\nConnected apps (via Composio): search and read freely. If an app is not connected, call connect_app; it sends the card itself. Never paste a URL or a connect link into your reply. Direct send/post/create/delete calls are blocked; to do one, call propose_write and the user gets a Face ID card. Never retry a blocked call directly.';
@@ -366,6 +376,12 @@ export class Crew {
         this.d.log.warn({ bot: bot.slug }, 'connector tools unavailable, continuing without them');
       }
     }
+    // The public demo's marquee moment is the Guard refusing. A model that
+    // compares the amount to the limits itself answers in prose and the block
+    // card never renders, so on a demo space it has to hand the question over.
+    const demoNote = demoSessionOf(space.spaceId)
+      ? '\nThis is the public demo: nothing is broadcast and the account is only for show. When someone asks you to move money, call the propose_* tool and let the Guard decide. Never compare the amount with the limits yourself, never refuse in advance, never predict the answer. A refusal comes back as a card, and that card is the point.'
+      : '';
     const gate = this.d.privacy && this.d.privacy.mode !== 'off' ? this.d.privacy : null;
     const sensitive = new Set<string>();
     const registryTools = new Map(this.d.registry.allowedFor(bot).map((t) => [t.id, t]));
@@ -381,7 +397,7 @@ export class Crew {
       const run = () =>
         generateText({
           model: this.d.chat,
-          system: `${bot.soulMd}\n\nNow: ${describeNow(this.d.timeZone ?? DEFAULT_TIME_ZONE, (this.d.now ?? (() => new Date()))())}. Assume this time zone unless the user says otherwise.\nCurrent mood: ${mood}.${formatMemories(recalled)}${followupContext ? `\n\n${followupContext}` : ''}${connectorNote}${opts.enrolled === false ? '\nThis user has not turned on approvals yet (no app needed). Chat, reading, reminders and bills work normally, so just help. When something needs approval, try it anyway: Penny texts them the setup link automatically; tell them in one line to tap it and ask again. Never paste a setup link yourself.' : ''}\n${HOUSE_RULES}`,
+          system: `${bot.soulMd}\n\nNow: ${describeNow(this.d.timeZone ?? DEFAULT_TIME_ZONE, (this.d.now ?? (() => new Date()))())}. Assume this time zone unless the user says otherwise.\nCurrent mood: ${mood}.${formatMemories(recalled)}${followupContext ? `\n\n${followupContext}` : ''}${connectorNote}${opts.enrolled === false ? '\nThis user has not turned on approvals yet (no app needed). Chat, reading, reminders and bills work normally, so just help. When something needs approval, try it anyway: Penny texts them the setup link automatically; tell them in one line to tap it and ask again. Never paste a setup link yourself.' : ''}${demoNote}\n${HOUSE_RULES}`,
           messages: buildHistoryMessages(history, userText),
           tools,
           stopWhen: stepCountIs(5),

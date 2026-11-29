@@ -146,6 +146,7 @@ export class CardSender {
       channel: 'link',
       space: input.space,
       expiresAt: null,
+      createdAt: now,
     });
     this.remember(row.id, token);
     return { token, url: `${this.d.publicBaseUrl.replace(/\/$/, '')}/c/${token}`, cardId: row.id };
@@ -191,6 +192,9 @@ export class CardSender {
       expiresAt: input.expiresAt ?? null,
       // the bubble says this now; the stored card says it later
       ...(input.subcaption !== undefined ? { statusLine: input.subcaption.slice(0, 120) } : {}),
+      // The engine's clock, not the database's: watermarks (the weekly check-in)
+      // compare card times with the same clock that decides "this week".
+      createdAt: now,
     });
     const card = toCardDto(row);
     const url = this.url(tok.token);
