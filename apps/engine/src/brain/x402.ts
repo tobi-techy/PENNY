@@ -171,7 +171,10 @@ export async function quoteService(
 // lives on the approval-card press instead: x402/payer.ts, reached only from
 // cards/actions.ts `payQuoted` when a `pay` button is pressed.
 //
-// Settlement itself is not blocked. Two testnet transfers have finalized with
-// the fee paid by a sponsor distinct from payer and payee: d46d701a..., from
-// `services/x402` paying the endpoint directly, and 2f264730..., from that
-// press. See docs/CONCORDIUM-AGENT-PAYMENTS.md and docs/CONCORDIUM.md.
+// Settlement itself is not blocked. Fourteen finalized testnet transfers of
+// 500,000 atomic each have landed on the payer's account (block heights 51417859
+// to 51428271, as of 2026-11-29). Three carry run records and are cited by hash
+// in docs/CONCORDIUM-AGENT-PAYMENTS.md and docs/CONCORDIUM.md; two of those
+// settled with the fee paid by a sponsor distinct from payer and payee:
+// d46d701a..., from `services/x402` paying the endpoint directly, and 2f264730...,
+// from that press.
