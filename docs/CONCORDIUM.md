@@ -235,7 +235,7 @@ that the engine still boots; all of them must be right before a press can pay.
 | `DRY_RUN` | — (build switch) | `1` | `paying another agent needs DRY_RUN=0 on this build` |
 | `CONCORDIUM_NETWORK` | `PENNY_X402_NETWORK` | `testnet` | `paying another agent runs on testnet only…` |
 | `X402_PAYER_SEED_PATH` | `PENNY_CONCORDIUM_SEED` | none | `…needs X402_PAYER_SEED_PATH set, at a file that exists` |
-| `X402_PAYER_ACCOUNT` | `PENNY_X402_PAYER` | absent → the child's `config.ownerAccount` | an account the seed cannot sign for is refused by the child |
+| `X402_PAYER_ACCOUNT` | `PENNY_X402_PAYER` | absent → the child's `config.ownerAccount` | the child checks this name against the key the credential derives and refuses a mismatch before signing, naming the account, and the credential that controls it when the seed has one |
 | `X402_PAYER_CREDENTIAL` | `PENNY_X402_PAYER_CREDENTIAL` | `0` | `paying another agent needs X402_PAYER_CREDENTIAL set to a credential index, and "one" is not one` for a value that is not a number. Any index crosses to the child, whose `loadSigner` derives the key at `PENNY_X402_PAYER_CREDENTIAL`, so credential 1 signs as the payer `4NmiXh…` and credential 0 signs as the sponsor; a credential with no account behind it is refused by the child with `credential N has no known account`, shown on the card as a refusal rather than an unknown outcome |
 | `X402_MAX_CCD` | `PENNY_X402_MAX_PER_PAYMENT` | `0.05` | `…needs X402_MAX_CCD set to a positive amount`, or `over the … CCD ceiling` |
 | `X402_PAY_SCRIPT` | — (the script to run) | `services/x402/src/pay.mjs` | `…needs the payer script at X402_PAY_SCRIPT, which is not there` |
