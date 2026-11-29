@@ -38,6 +38,12 @@ import * as sdk from '@concordium/web-sdk';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
+/** Atomic microCCD as an exact CCD string: Number(x) / 1e6 rounds the last digit. */
+const ccd = (atomic) => {
+  const value = BigInt(atomic);
+  const frac = (value % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${value / 1_000_000n}.${frac}` : `${value / 1_000_000n}`;
+};
 const ACCOUNTS_FILE = join(REPO, 'config/concordium-testnet-accounts.json');
 
 // Must be set before register.mjs is imported: it reads the variable when it
@@ -193,7 +199,7 @@ async function stageAccounts() {
       throw new Error(`${role} balance readback does not match the faucet result`);
     }
     accounts.accounts[role] = entry;
-    log(role, address, `${Number(entry.balanceAtomic) / 1e6} CCD`);
+    log(role, address, `${ccd(entry.balanceAtomic)} CCD`);
   }
 
   const previous = readAccountsFile();

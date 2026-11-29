@@ -26,6 +26,12 @@ const MCP = 'https://agent-registry-mcp.concordium.com';
 const EXPLORER = (hash) => `https://ccdexplorer.io/testnet/transaction/${hash}`;
 const REGISTRY = { index: 12802n, subindex: 0n };
 const REDIRECT = 'https://wallet.testnet.concordium.com/callback';
+/** Atomic microCCD as an exact CCD string: Number(x) / 1e6 rounds the last digit. */
+const ccd = (atomic) => {
+  const value = BigInt(atomic);
+  const frac = (value % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return frac ? `${value / 1_000_000n}.${frac}` : `${value / 1_000_000n}`;
+};
 // Where the identity, seed and account facts live. Defaults to ./.concordium,
 // which is gitignored; CONCORDIUM_STATE_DIR points a run at a scratch directory
 // instead, which is how the x402 testnet accounts are kept away from the crew's
@@ -214,7 +220,7 @@ async function fundUntilReady(state) {
   for (let i = 0; i < MAX_DROPS; i++) {
     const bal = await balance(state.address);
     if (bal >= MIN_BALANCE) {
-      log('balance CCD:', Number(bal) / 1e6);
+      log('balance CCD:', ccd(bal));
       return;
     }
     const r = await fetch(`${WP}/v0/testnetGTUDrop/${state.address}`, {
@@ -235,7 +241,7 @@ async function fundUntilReady(state) {
   }
   const bal = await balance(state.address);
   if (bal < MIN_BALANCE) throw new Error(`balance ${bal} below ${MIN_BALANCE}`);
-  log('balance CCD:', Number(bal) / 1e6);
+  log('balance CCD:', ccd(bal));
 }
 
 async function issueIdentity(state, seed) {
@@ -425,7 +431,7 @@ async function fundAddress(address) {
   for (let i = 0; i < MAX_DROPS; i++) {
     const bal = await balance(address);
     if (bal >= MIN_BALANCE) {
-      log(`${address} balance CCD:`, Number(bal) / 1e6);
+      log(`${address} balance CCD:`, ccd(bal));
       return bal;
     }
     const r = await fetch(`${WP}/v0/testnetGTUDrop/${address}`, {
@@ -440,7 +446,7 @@ async function fundAddress(address) {
   }
   const bal = await balance(address);
   if (bal < MIN_BALANCE) throw new Error(`balance ${bal} below ${MIN_BALANCE}`);
-  log(`${address} balance CCD:`, Number(bal) / 1e6);
+  log(`${address} balance CCD:`, ccd(bal));
   return bal;
 }
 

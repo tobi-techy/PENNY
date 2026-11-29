@@ -393,9 +393,20 @@ export function settlementOfText(stdout: string): Reported | null {
   };
 }
 
-/** Read the payer's report, tolerating the field names it might use. */
+/**
+ * Read the payer's report, tolerating the field names it might use. The child
+ * prints the quote it read before paying beside the receipt it read after, so the
+ * two are told apart: once a receipt is reported, `payee` and `amountAtomic` are
+ * what the chain moved and nothing else. A receipt with no transfer says nothing
+ * moved readably, and the quote the child still carries is not a payment.
+ */
 export function settlementOf(json: Record<string, unknown>): Reported {
-  const amount = pickString(json, ['amountAtomic', 'price', 'amount', 'amount_atomic']);
+  const receipt = objectOf(json.receipt);
+  const transfer = receipt ? objectOf(receipt.transfer) : null;
+  const paid = receipt ? transfer : json;
+  const amount = paid
+    ? pickString(paid, receipt ? ['amount'] : ['amountAtomic', 'price', 'amount', 'amount_atomic'])
+    : null;
   const atomic = amount && /^\d+$/.test(amount) ? amount : null;
   const price = atomic ? atomicToCcd(atomic) : amount;
   const txHash = pickString(json, ['transaction', 'transactionHash', 'txHash', 'tx', 'hash']);
@@ -406,10 +417,17 @@ export function settlementOf(json: Record<string, unknown>): Reported {
     txHash,
     explorerUrl: pickString(json, ['explorerUrl', 'explorer', 'explorer_url', 'receiptUrl']),
     price,
-    payee: pickString(json, ['payee', 'payTo', 'pay_to']),
+    payee: paid ? pickString(paid, receipt ? ['to'] : ['payee', 'payTo', 'pay_to']) : null,
     amountAtomic: atomic,
     reason: pickString(json, ['errorReason', 'reason', 'error', 'detail', 'message']),
   };
+}
+
+/** A JSON object, or null for anything else the child might have printed there. */
+function objectOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /**

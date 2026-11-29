@@ -88,6 +88,15 @@ const { signer, credential } = await loadSigner().catch((e) => {
 });
 const payer = accountForCredential(credential);
 
+// Whether the scheme ever asked for a signature. After that point the payment may
+// have reached the seller, so a failed request is an unknown outcome and not a
+// refusal: telling someone nothing was paid invites a second payment.
+let signed = false;
+const trackedSigner = async (bytes) => {
+  signed = true;
+  return signer(bytes);
+};
+
 const result = {
   ok: false,
   url,
@@ -216,7 +225,7 @@ const payFetch = wrapFetchWithPaymentFromConfig(verifiedFetch, {
       network,
       client: new ExactConcordiumScheme({
         accountAddress: AccountAddress.fromBase58(payer.address),
-        signer,
+        signer: trackedSigner,
       }),
     },
   ],
@@ -236,6 +245,14 @@ try {
     const code = e.reason === 'payee_changed' ? 3 : 2;
     emit(result, code);
     process.exit(code);
+  }
+  if (signed) {
+    result.settled = null;
+    result.unknown = true;
+    result.error = `payment outcome unknown: the request failed after the payment was signed (${e.message})`;
+    note('settled: unknown', `the payment was signed and the request failed (${e.message})`);
+    emit(result, 1);
+    process.exit(1);
   }
   result.error = `payment failed: ${e.message}`;
   emit(result, 1);
@@ -274,15 +291,21 @@ if (result.transaction) {
   // seller: report what the chain moved, and keep the quote beside it so a price
   // that changed between the two is visible rather than papered over.
   const transfer = result.receipt.transfer;
+  result.quoted = { amountAtomic: result.amountAtomic, payee: result.payee };
   if (transfer) {
-    result.quoted = { amountAtomic: result.amountAtomic, payee: result.payee };
-    if (transfer.amount !== result.amountAtomic || transfer.to !== result.payee) {
+    if (transfer.amount !== result.quoted.amountAtomic || transfer.to !== result.quoted.payee) {
       note(
-        `paid ${transfer.amount} to ${transfer.to}, quoted ${result.amountAtomic} to ${result.payee}`,
+        `paid ${transfer.amount} to ${transfer.to}, quoted ${result.quoted.amountAtomic} to ${result.quoted.payee}`,
       );
     }
     result.amountAtomic = transfer.amount;
     result.payee = transfer.to;
+  } else {
+    // No receipt, no paid amount and no paid account. Leaving the quote in these
+    // fields reports a price the chain never charged, so they stay empty and the
+    // quote is kept beside them under `quoted`.
+    result.amountAtomic = null;
+    result.payee = null;
   }
   if (result.receipt.sponsorCost) {
     note(

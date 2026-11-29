@@ -406,6 +406,86 @@ describe('x402 payer: it spends nothing unless a settled payment comes back', ()
     expect(r.reason).toBe('insufficient funds in payer account');
   });
 
+  test('a payment signed before the request failed is unknown, not a refusal', async () => {
+    // What pay.mjs prints when the request throws after the scheme signed: the
+    // seller may have taken the payment, so calling it a refusal would invite a
+    // second one.
+    const f = fakeSpawn({
+      stdout: `${JSON.stringify({
+        ok: false,
+        settled: null,
+        unknown: true,
+        error:
+          'payment outcome unknown: the request failed after the payment was signed (socket hang up)',
+      })}\n`,
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: SETTLED.payee,
+    });
+
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('the request failed after the payment was signed');
+  });
+
+  test('a receipt with no transfer never reports the quoted price as paid', async () => {
+    // What pay.mjs prints when the chain read comes back without a transfer: the
+    // quote it read before paying is still in the report and the paid fields are
+    // empty. The card named a payee, so a settlement that cannot name the account
+    // it paid is unconfirmed, not settled at the quoted price.
+    const f = fakeSpawn({
+      stdout: `${JSON.stringify({
+        ok: true,
+        settled: true,
+        transaction: TX,
+        explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+        amountAtomic: null,
+        payee: null,
+        quoted: { amountAtomic: '250000', payee: SETTLED.payee },
+        receipt: { error: 'unavailable' },
+      })}\n`,
+      code: 1,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: SETTLED.payee,
+    });
+
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('without saying which account it paid');
+  });
+
+  test('the receipt decides what was paid, not the quote beside it', async () => {
+    const other = '3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9';
+    const f = fakeSpawn({
+      stdout: `${JSON.stringify({
+        ok: true,
+        settled: true,
+        transaction: TX,
+        explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+        amountAtomic: '250000',
+        payee: SETTLED.payee,
+        quoted: { amountAtomic: '250000', payee: SETTLED.payee },
+        receipt: { transfer: { amount: '250000', to: other } },
+      })}\n`,
+      code: 0,
+    });
+    const r = await new X402Payer(deps({ spawn: f.spawnFn })).pay({
+      url: URL,
+      amountAtomic: '250000',
+      payTo: SETTLED.payee,
+    });
+
+    expect(r.status).toBe('unknown');
+    if (r.status !== 'unknown') throw new Error('unreachable');
+    expect(r.reason).toContain('different account than the card named');
+  });
+
   test('no settlement header is unknown, never "paid nothing"', async () => {
     const f = fakeSpawn({
       stdout: '[12:00:02] no settlement header\n{"error":"bad url"}\n',
