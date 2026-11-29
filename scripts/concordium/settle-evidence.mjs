@@ -51,6 +51,7 @@ const carriedPresses = (() => {
 
 const args = process.argv.slice(2);
 const urlFlag = args.indexOf('--url');
+const recordFlag = args.indexOf('--record-main-press');
 const url = urlFlag >= 0 ? args[urlFlag + 1] : 'http://localhost:4020/guard/review?topic=acme-ltd';
 const origin = new URL(url).origin;
 
@@ -120,6 +121,184 @@ const readAll = async () =>
       ]),
     ),
   );
+
+const PROXY = process.env.PENNY_WALLET_PROXY ?? 'https://wallet-proxy.testnet.concordium.com';
+
+/**
+ * One account transaction from the wallet proxy: the only reader here that reports a
+ * block height, and it reports the sponsor's charge from the same summary the
+ * finalized receipt carries.
+ */
+async function chainEntry(address, hash) {
+  const res = await fetch(`${PROXY}/v0/accTransactions/${address}?limit=20&order=descending`);
+  if (!res.ok) throw new Error(`chain read for ${address} answered HTTP ${res.status}`);
+  const body = await res.json();
+  if (!Array.isArray(body?.transactions)) {
+    throw new Error(`chain read for ${address} carried no transaction list`);
+  }
+  const entry = body.transactions.find(
+    (t) => typeof t?.transactionHash === 'string' && t.transactionHash === hash,
+  );
+  if (!entry) throw new Error(`${hash} is not among ${address}'s newest transactions`);
+  if (typeof entry.blockHash !== 'string' || entry.details?.transferAmount == null) {
+    throw new Error(`${hash} is present for ${address} but not as a finalized transfer`);
+  }
+  return entry;
+}
+
+/**
+ * The capture is operator input, so every field the record is built from is checked
+ * here: a capture missing its checkout or its badge would otherwise write a provenance
+ * hole into the evidence file.
+ */
+function assertCapture(capture) {
+  const fail = (what) => {
+    throw new Error(`capture is not a press capture: ${what} is missing or malformed`);
+  };
+  const isString = (v) => typeof v === 'string' && v.trim() !== '';
+  if (typeof capture !== 'object' || capture === null) fail('the object');
+  for (const key of ['ranAt', 'checkout', 'base', 'whyFix']) if (!isString(capture[key])) fail(key);
+  for (const key of ['checkout', 'base']) {
+    if (!/^[0-9a-f]{40}$/.test(capture[key])) fail(`${key} (not a commit sha)`);
+  }
+  if (Number.isNaN(Date.parse(capture.ranAt))) fail('ranAt (not a timestamp)');
+  if (!Number.isInteger(capture.exitCode)) fail('exitCode');
+  if (!isString(capture.badge?.token) || !isString(capture.badge?.state)) {
+    fail('badge.token or badge.state');
+  }
+  if (!isString(capture.badge?.wallet)) fail('badge.wallet');
+  if (!Array.isArray(capture.lines) || !capture.lines.every((l) => typeof l === 'string')) {
+    fail('lines');
+  }
+}
+
+/** "0.5 CCD" -> 500000n, and null for anything else, so a paid line cannot be skipped. */
+function ccdToAtomic(line) {
+  const match = /^([0-9]+(?:\.[0-9]{1,6})?) CCD$/.exec(line.trim());
+  if (!match) return null;
+  const [whole, fraction = ''] = match[1].split('.');
+  return BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, '0'));
+}
+
+/**
+ * Record a press that already ran, from the lines it printed and the chain.
+ *
+ * This is the only way a press record is written: the run happens through the engine's
+ * press route, and the capture it leaves is what the record is built from, so nothing
+ * here pays and no other record is touched. The file keeps every key it already has,
+ * which matters because a re-capture of the settlement would restate a press that was
+ * reported at a different block.
+ *
+ * Write, then format: `bunx biome format --write docs/x402-settlement-evidence.json`.
+ * JSON.stringify expands short arrays that the repo's formatter inlines, and the CI
+ * check job runs that formatter.
+ */
+async function recordMainPress(capturePath) {
+  const capture = JSON.parse(readFileSync(capturePath, 'utf8'));
+  assertCapture(capture);
+  const printed = (prefix) =>
+    capture.lines
+      .find((line) => line.startsWith(prefix))
+      ?.slice(prefix.length)
+      .trim() ?? '';
+  const settlement = printed('card settlement:');
+  if (!/^[0-9a-f]{64}$/.test(settlement)) {
+    throw new Error(`capture carries no settlement hash: "${settlement}"`);
+  }
+  const pressOutcome = JSON.parse(printed('payer outcome:') || 'null');
+  if (pressOutcome?.txHash !== settlement) {
+    throw new Error(`the press reported ${pressOutcome?.txHash}, the card printed ${settlement}`);
+  }
+
+  const fromPayer = await chainEntry(payer, settlement);
+  const fromPayee = await chainEntry(payee, settlement).catch(() => null);
+  const status = {
+    amount: fromPayer.details?.transferAmount ?? null,
+    cost: fromPayer.cost ?? null,
+    outcome: fromPayer.details?.outcome ?? null,
+    sender: fromPayer.details?.transferSource ?? null,
+    status: fromPayer.blockHash ? 'finalized' : null,
+    to: fromPayer.details?.transferDestination ?? null,
+    blockHash: fromPayer.blockHash ?? null,
+    sponsor: fromPayer.sponsor?.sponsor ?? null,
+    sponsorCost: fromPayer.sponsor?.cost ?? null,
+    energyCost: fromPayer.energy != null ? String(fromPayer.energy) : null,
+  };
+
+  const paidLine = printed('card paid line:');
+  const paidAtomic = ccdToAtomic(paidLine);
+  const chainAmount = /^[0-9]+$/.test(status.amount ?? '') ? BigInt(status.amount) : null;
+
+  const balancesAfter = await readAll();
+  const record = {
+    what: `The approve press on the shipped tree: ${capture.checkout} (main ${capture.base} plus the signer-shape fix that press depends on). apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the engine spawned services/x402/src/pay.mjs, which read the payee's badge, signed a sponsored transfer and settled.`,
+    stoodInFor: `Everything off the payment path, as in guardPress and mergedPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.`,
+    ranAt: capture.ranAt,
+    checkout: capture.checkout,
+    baseCheckout: capture.base,
+    whyNotJustBase: capture.whyFix,
+    transaction: settlement,
+    explorer: explorerTx(settlement),
+    blockHeight: fromPayer.blockHeight ?? null,
+    blockTime:
+      fromPayer.blockTime != null ? new Date(fromPayer.blockTime * 1000).toISOString() : null,
+    submissionStatus: status,
+    sellerAtPress: {
+      origin,
+      payTo: health.payTo,
+      priceAtomic: health.price,
+      readAt: new Date().toISOString(),
+      note: 'read from the running seller while the press record was assembled; the transfer below names the same payee',
+    },
+    payeeBadge: capture.badge,
+    card: {
+      result: printed('card result:'),
+      paid: paidLine,
+      paidAtomic: paidAtomic === null ? null : String(paidAtomic),
+      settlement,
+      states: ['ready', 'approving', 'done'],
+      statesSource:
+        'ready, approving, done come from the press handler and the card repository (apps/engine/src/cards/actions.ts); this run proves the last of them, because the harness asserts row.state === "done" and the printed result line is the done title. The mid-press state is not printed by any surface.',
+    },
+    balancesAfter,
+    pressLines: capture.lines,
+    pressExitCode: capture.exitCode,
+    payeeSawSettlement: Boolean(fromPayee),
+  };
+  record.checks = {
+    finalized: status.status === 'finalized' && status.outcome === 'success',
+    payerChargedThePrice: status.amount === health.price && status.cost === '0',
+    payerIsNotPayee: status.sender === payer && status.to !== payer,
+    paidTheSellerItQuoted: status.to === health.payTo,
+    sponsorPaidTheFee:
+      status.sponsor === sponsor && BigInt(status.sponsorCost ?? 0) > 0n && status.cost === '0',
+    cardMatchesChain:
+      paidAtomic !== null &&
+      chainAmount !== null &&
+      paidAtomic === chainAmount &&
+      pressOutcome?.payee === status.to,
+    payeeHasTheTransaction: fromPayee !== null,
+    pressSucceeded: capture.exitCode === 0 && pressOutcome?.status === 'settled',
+  };
+  const failed = Object.entries(record.checks)
+    .filter(([, ok]) => !ok)
+    .map(([name]) => name);
+  if (failed.length) throw new Error(`refusing to record a press that fails: ${failed.join(', ')}`);
+
+  const doc = JSON.parse(readFileSync(OUT, 'utf8'));
+  doc.mainPress = record;
+  writeFileSync(OUT, `${JSON.stringify(doc, null, 2)}\n`);
+  console.log(`recorded mainPress ${settlement} at block ${record.blockHeight}`);
+  console.log('checks', record.checks);
+  return record;
+}
+
+if (recordFlag >= 0) {
+  const capturePath = args[recordFlag + 1];
+  if (!capturePath) throw new Error('--record-main-press needs the capture file the press left');
+  await recordMainPress(capturePath);
+  process.exit(0);
+}
 
 const before = await readAll();
 console.log('balances before', before);

@@ -34,6 +34,7 @@ import {
   loadSigner,
   NETWORK,
   PayerAccountMismatch,
+  trackSigner,
 } from './shared.mjs';
 
 const JSON_MODE = process.argv.includes('--json') || process.env.PENNY_X402_JSON === '1';
@@ -92,10 +93,9 @@ const payer = accountForCredential(credential);
 // have reached the seller, so a failed request is an unknown outcome and not a
 // refusal: telling someone nothing was paid invites a second payment.
 let signed = false;
-const trackedSigner = async (bytes) => {
+const trackedSigner = trackSigner(signer, () => {
   signed = true;
-  return signer(bytes);
-};
+});
 
 const result = {
   ok: false,

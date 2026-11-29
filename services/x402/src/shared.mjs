@@ -286,3 +286,21 @@ export async function loadSigner({
     account: account.address,
   };
 }
+
+/**
+ * Wraps a web-sdk `AccountSigner` so a caller learns when a signature was asked for.
+ *
+ * `AccountSigner` is an object with a `sign` method, not a function: web-sdk calls
+ * `signer.sign(signDigest(transaction))` when it signs, so a wrapper that is callable
+ * but has no `sign` fails the payment with `signer.sign is not a function`, and the
+ * `onSign` flag it was meant to set never fires.
+ */
+export function trackSigner(signer, onSign) {
+  return {
+    getSignatureCount: () => signer.getSignatureCount(),
+    sign: async (digest) => {
+      onSign();
+      return signer.sign(digest);
+    },
+  };
+}
