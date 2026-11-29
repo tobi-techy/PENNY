@@ -4,7 +4,7 @@
 
 Penny is a money crew that lives in an iMessage thread. This build gives its four agents a Concordium identity a stranger can check on chain before handing them money, and makes the seller — not just the buyer — check it.
 
-Every claim below has a live URL, a transaction hash, or a test behind it. Everything on this page was re-fetched on **28 November 2026**; §4 shows what each check returned.
+Every claim below has a live URL, a transaction hash, or a test behind it. Everything on this page was re-fetched on **28 November 2026**, and the chain, passport and code claims were re-checked on **29 November 2026** against `droid/add-concordium` at `d5db264`: both settlements still read `finalized` with `cost 0` through the wallet proxy, the passport index still answers, and Guard's served card still hashes to `8414adfb…41ffb`, its pin in `config/concordium-agents.json`. §4 shows what each check returned.
 
 **Filling in the entry form?** Use [`SUBMISSION-FORM.md`](SUBMISSION-FORM.md): one paste-ready answer per form field, in the form's order. This page is the long read behind those answers.
 

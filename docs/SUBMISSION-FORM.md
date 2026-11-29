@@ -46,7 +46,7 @@ Public, confirmed. The repository's default branch is `main`.
 
 The chain receipts for the Concordium claims are in [`CONCORDIUM_PROOF.md`](../CONCORDIUM_PROOF.md).
 
-**The Concordium work is not on `main` yet.** It is on `droid/add-concordium`, open as [PR #26](https://github.com/tobi-techy/PENNY/pull/26) against `main` — 15 commits and 54 files ahead of `main`, including `packages/concordium`, `apps/engine/src/passport/`, `scripts/concordium/` and `services/x402/`. The documentation rewrite and the demo run sheet are in [PR #31](https://github.com/tobi-techy/PENNY/pull/31), which targets that branch, and the x402 credential parameter plus the two settlement records they cite are in [PR #30](https://github.com/tobi-techy/PENNY/pull/30).
+**The Concordium work is not on `main` yet.** It is on `droid/add-concordium`, open as [PR #26](https://github.com/tobi-techy/PENNY/pull/26) against `main` — 79 commits and 89 files ahead of `main`, counted at `d5db264` on 29 November 2026, including `packages/concordium`, `apps/engine/src/passport/`, `scripts/concordium/` and `services/x402/`. The x402 credential parameter and the two settlement records these docs cite were merged into that branch in [PR #30](https://github.com/tobi-techy/PENNY/pull/30), the earlier documentation pass in [PR #31](https://github.com/tobi-techy/PENNY/pull/31), and this rewrite is in [PR #35](https://github.com/tobi-techy/PENNY/pull/35), against the same branch.
 
 ## 3. Link to Demo Video
 
