@@ -190,6 +190,8 @@ export class CardSender {
       channel,
       space: input.space,
       expiresAt: input.expiresAt ?? null,
+      // the bubble says this now; the stored card says it later
+      ...(input.subcaption !== undefined ? { statusLine: input.subcaption.slice(0, 120) } : {}),
       // The engine's clock, not the database's: watermarks (the weekly check-in)
       // compare card times with the same clock that decides "this week".
       createdAt: now,

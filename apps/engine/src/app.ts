@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { ConcordiumClient } from '@penny/concordium';
 import type { LanguageModel } from 'ai';
 import { Hono } from 'hono';
 import { ApprovalService, type Clock } from './approvals/service.ts';
@@ -19,6 +20,7 @@ import { noopTracer, type Tracer } from './brain/tracing.ts';
 import { CardActions } from './cards/actions.ts';
 import { CardSender, toCardDto } from './cards/sender.ts';
 import { CommitmentsService } from './commitments/service.ts';
+import { TrustSurface } from './concordium/trust.ts';
 import type { ConnectorPort } from './connectors/composio.ts';
 import type { Db } from './db/client.ts';
 import { EnrollService } from './devices/enroll.ts';
@@ -32,6 +34,7 @@ import {
   accessLog,
   clientIp,
   errorHandler,
+  passportHeaders,
   RateLimiter,
   rateLimit,
   securityMiddleware,
@@ -43,6 +46,7 @@ import type { Logger } from './lib/logger.ts';
 import type { FundingPort } from './market/funding.ts';
 import type { InvestPort } from './market/invest.ts';
 import { OnboardingService } from './onboarding.ts';
+import { loadRegistry, passportRoutes } from './passport/routes.ts';
 import type { ChainPort } from './ports/chain.ts';
 import type { MessagingPort } from './ports/messaging.ts';
 import { ApprovalsRepo } from './repo/approvals.ts';
@@ -64,6 +68,7 @@ import { InvestQuotesRepo } from './repo/invest-quotes.ts';
 import { LedgerRepo } from './repo/ledger.ts';
 import { UsersRepo } from './repo/users.ts';
 import { defaultJobs, Scheduler } from './scheduler.ts';
+import { readPayeeBadge } from './x402/plan.ts';
 
 export type EngineDeps = {
   db: Db;
@@ -72,6 +77,30 @@ export type EngineDeps = {
   models: { router: LanguageModel; chat: LanguageModel };
   embedder: Embedder;
   market: MarketPort;
+  concordium?: ConcordiumClient;
+  /** x402 price checks on a peer agent's paid service. Absent when X402_QUOTE is off. */
+  x402?: {
+    quote: (url: string) => Promise<import('./brain/x402.ts').ServiceQuote>;
+    serviceUrl: string;
+    /** The most this build will send in one payment, shown on the card. */
+    ceilingAtomic?: string;
+  };
+  /**
+   * Pays a quoted x402 price from the approve press. Absent when the payer is
+   * not configured; never reachable from a model-callable tool.
+   */
+  x402Pay?: import('./x402/payer.ts').PayAgent;
+  /**
+   * The most CCD one payment may move, atomic. The same ceiling the payer child
+   * enforces, so a plan over it is refused before anything spawns.
+   */
+  x402PayCeilingAtomic?: string;
+  /** Path to config/concordium-agents.json. Defaults to the repo copy. */
+  concordiumConfigPath?: string;
+  /** Directory holding agents/<slug>/agent-card.json. Defaults to the repo copy. */
+  agentsDir?: string;
+  /** false disables the public passport routes (tests that do not need them). */
+  passport?: boolean;
   registry: ToolRegistry;
   connectors?: ConnectorPort;
   attestAppId?: string;
@@ -122,6 +151,13 @@ const CONNECTED_HTML = `<!doctype html>
 <title>{{app}} connected · Penny</title>
 <style>body{font-family:-apple-system,system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#111;line-height:1.5}h1{font-size:1.5rem;margin:0 0 .5rem}p{color:#555}</style>
 </head><body><h1>{{app}} connected</h1><p>You can close this and go back to Messages. Penny will text you in a moment.</p></body></html>`;
+
+/**
+ * Repo root, so the passport files resolve identically whether the engine runs
+ * from the repo (`bun --cwd apps/engine dev`), the root, or a container at /app.
+ * apps/engine/src/app.ts -> ../../..
+ */
+const repoRoot = join(import.meta.dir, '..', '..', '..');
 
 export function createEngine(d: EngineDeps) {
   const now = d.now ?? (() => new Date());
@@ -318,6 +354,8 @@ export function createEngine(d: EngineDeps) {
     mood,
     followup: proactive,
     market: d.market,
+    ...(d.concordium ? { concordium: d.concordium } : {}),
+    ...(d.x402 ? { x402: d.x402 } : {}),
     finance: financeCheckin,
     funding,
     botOps: {
@@ -335,12 +373,39 @@ export function createEngine(d: EngineDeps) {
     timeZone,
     now,
   });
+  // The quote read the press makes just before it pays, kept apart so the
+  // closure below holds a reader rather than a possibly-absent dep.
+  const sellerQuote = d.x402;
+  // One registry read for the passports, the badge cards and the pay gate: all
+  // three read the same pinned agent cards, and the parse is cached per mtime.
+  const passportDeps = {
+    configPath: d.concordiumConfigPath ?? join(repoRoot, 'config/concordium-agents.json'),
+    agentsDir: d.agentsDir ?? join(repoRoot, 'agents'),
+    log: d.log,
+  };
   const cardActions = new CardActions({
     cards: repos.cards,
     sender: cardSender,
     approvals,
     reminders: repos.reminders,
     bots: repos.bots,
+    ...(d.x402Pay ? { payAgent: d.x402Pay } : {}),
+    // The press re-reads the payee's badge here, through the same registry the
+    // badge cards use. No client means no badge, which means no payment.
+    payeeBadge: (account) =>
+      readPayeeBadge(d.concordium, account, loadRegistry(passportDeps)?.agents ?? [], now),
+    ...(d.x402PayCeilingAtomic ? { payCeilingAtomic: d.x402PayCeilingAtomic } : {}),
+    // The press asks the seller again which account it wants paid, through the
+    // same quote reader the card was drawn from. A quote that no longer asks for
+    // the card's payee stops the payment instead of paying the new account.
+    ...(sellerQuote
+      ? {
+          payeeNow: async (url: string) => {
+            const q = await sellerQuote.quote(url);
+            return q.ok && q.needsPayment ? q.payTo : null;
+          },
+        }
+      : {}),
     // Pay on a found bill becomes the same pay_bill approval Face ID knows how to sign.
     payBill: async ({ userId, billId, space, card }) => {
       const p = await bills.paymentPlan(userId, billId);
@@ -553,6 +618,20 @@ export function createEngine(d: EngineDeps) {
     const label = APP_LABELS[c.req.query('app') ?? ''] ?? 'Your app';
     return c.html(CONNECTED_HTML.replaceAll('{{app}}', label));
   });
+  // Public passports for the registered crew. Read-only, no user data.
+  if (d.passport !== false) {
+    const passport = passportRoutes(passportDeps);
+    app.use('/agents', passportHeaders());
+    app.use('/agents/*', passportHeaders());
+    app.use('/.well-known/*', passportHeaders());
+    app.get('/agents', (c) => passport.index(c.req.header('accept') ?? ''));
+    app.get('/agents/passport.css', () => passport.css());
+    app.get('/agents/:slug', (c) => passport.page(c.req.param('slug')));
+    app.get('/agents/:slug/agent-card.json', (c) => passport.cardJson(c.req.param('slug')));
+    app.get('/agents/:slug/card.png', (c) => passport.image(c.req.param('slug')));
+    app.get('/.well-known/agent-card.json', () => passport.wellKnown());
+  }
+
   if (d.proveSecret) {
     app.route(
       '/',
@@ -578,6 +657,14 @@ export function createEngine(d: EngineDeps) {
     publicBaseUrl: d.publicBaseUrl,
     approvals,
     proactive,
+    trust: new TrustSurface({
+      sender: cardSender,
+      publicBaseUrl: d.publicBaseUrl,
+      passport: passportDeps,
+      ...(d.concordium ? { concordium: d.concordium } : {}),
+      ...(d.x402 ? { x402: d.x402 } : {}),
+      log: d.log,
+    }),
   };
   app.route(
     '/',

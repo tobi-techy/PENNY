@@ -1,3 +1,4 @@
+import type { ConcordiumClient } from '@penny/concordium';
 import type { ToolRisk } from '@penny/shared';
 import { type Tool, tool } from 'ai';
 import type { z } from 'zod';
@@ -55,6 +56,10 @@ export type ToolContext = {
     close(userId: string, id: string, status: 'done' | 'dropped'): Promise<boolean>;
   };
   market: MarketPort;
+  /** Read-only Concordium badge checks. Absent when CONCORDIUM_VERIFY is off. */
+  concordium?: ConcordiumClient;
+  /** x402 price checks on a peer agent's paid service. Absent when X402_QUOTE is off. */
+  x402?: { quote: (url: string) => Promise<import('./x402.ts').ServiceQuote>; serviceUrl: string };
   /** Finance's read-only spend summary ("what did I spend this week?"). */
   finance?: import('../finance/summary.ts').FinancePort;
   /** Adding dollars from another chain (NEAR Intents deposit address). */

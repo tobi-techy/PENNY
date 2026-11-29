@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The card URL is inside the hashed, on-chain-pinned bytes, so a dead card
+  # host silently turns four valid badges invalid. Re-verify on a schedule so
+  # that fails loudly instead of surfacing in a judge's browser.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -68,3 +74,42 @@ jobs:
         with:
           scan-args: --lockfile=bun.lock
         continue-on-error: true
+  concordium-badges:
+    runs-on: ubuntu-latest
+    # Badge liveness against the public registry. No secrets; reads only
+    # config/concordium-agents.json, the deployed card host, and the chain.
+    # verify.mjs re-reads the x402 settlement through services/x402/src/receipt.mjs,
+    # and that tree carries web-sdk 12 — the version whose finalized summary parses
+    # `sponsor`. The root pins 9.2.0 for the registration scripts, whose summary
+    # read omits it, so this job needs the service's own tree installed or the
+    # sponsor claim fails for a version reason rather than a chain reason.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/x402/package-lock.json
+      - run: npm ci --prefix services/x402
+      - run: node --dns-result-order=ipv4first scripts/concordium/verify.mjs
+  x402-node:
+    runs-on: ubuntu-latest
+    # services/x402 is its own Node tree (@x402/concordium needs web-sdk 12, which
+    # Bun cannot import), so the root `bun test` never sees these: the credential
+    # derivation that broke settlement and the quote/cap comparison are gated here.
+    defaults:
+      run:
+        working-directory: services/x402
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: services/x402/package-lock.json
+      - run: npm ci
+      - run: npm run test:node
+      - run: bun test test/quote.test.mjs

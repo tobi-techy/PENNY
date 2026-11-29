@@ -1,0 +1,203 @@
+{
+  "capturedAt": "2026-11-28T19:37:38.321Z",
+  "network": "testnet",
+  "chainId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "networkId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+  "seller": {
+    "origin": "http://localhost:4020",
+    "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+    "priceAtomic": "500000",
+    "payToSource": "seller /health, resolved from the CIS-8004 agentWallet of Guard’s token"
+  },
+  "accounts": {
+    "sponsor": {
+      "address": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "explorer": "https://ccdexplorer.io/testnet/account/3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "role": "facilitator fee sponsor; never the payer or the payee"
+    },
+    "payer": {
+      "address": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "explorer": "https://ccdexplorer.io/testnet/account/4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "role": "pays; owns the buyer agent token"
+    },
+    "payee": {
+      "address": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "explorer": "https://ccdexplorer.io/testnet/account/3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "role": "Guard’s registry wallet"
+    },
+    "control": {
+      "address": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "explorer": "https://ccdexplorer.io/testnet/account/3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "role": "funded, no agent token: the badge gate must refuse it"
+    }
+  },
+  "settlement": {
+    "httpStatus": 200,
+    "settled": true,
+    "transaction": "d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837",
+    "amountAtomic": "500000",
+    "asset": "CCD",
+    "payer": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+    "payee": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+    "payerCredential": 1,
+    "response": {
+      "reviewer": "Guard",
+      "tokenId": "1170",
+      "badge": "JyP9WeDVZoYEmqQfdWWtd",
+      "subject": "acme-ltd",
+      "verdict": "caution",
+      "notes": [
+        "Reviewed \"acme-ltd\" against the crew's standing policy.",
+        "This is a demonstration review, not financial or legal advice."
+      ],
+      "paidBy": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "settledIn": "CCD on Concordium testnet",
+      "registry": "https://agent-registry-mcp.concordium.com"
+    },
+    "exitCode": 0,
+    "receipt": {
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "senderCost": "0",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5373126",
+      "energyCost": "635",
+      "transactionType": "transfer",
+      "transfer": {
+        "amount": "500000",
+        "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT"
+      }
+    }
+  },
+  "balances": {
+    "before": {
+      "sponsor": "19973124820",
+      "payer": "19962185591",
+      "payee": "19779914010",
+      "control": "20000000000"
+    },
+    "afterSettlement": {
+      "sponsor": "19967751694",
+      "payer": "19961685591",
+      "payee": "19780414010",
+      "control": "20000000000"
+    },
+    "afterRefusal": {
+      "sponsor": "19967751694",
+      "payer": "19961685591",
+      "payee": "19780414010",
+      "control": "20000000000"
+    },
+    "settlementDelta": {
+      "sponsor": "-5373126",
+      "payer": "-500000",
+      "payee": "500000",
+      "control": "0"
+    },
+    "refusalDelta": {
+      "sponsor": "0",
+      "payer": "0",
+      "payee": "0",
+      "control": "0"
+    }
+  },
+  "refusal": {
+    "payer": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+    "httpStatus": 403,
+    "settled": false,
+    "error": "{\"error\":\"verified_badge_required\",\"message\":\"This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.\",\"payer\":\"3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA\",\"how\":\"https://agent-registry.concordium.com/\",\"detail\":{\"valid\":0,\"agen",
+    "response": {
+      "error": "verified_badge_required",
+      "message": "This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.",
+      "payer": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "how": "https://agent-registry.concordium.com/",
+      "detail": {
+        "valid": 0,
+        "agents": 0
+      }
+    },
+    "exitCode": 1
+  },
+  "checks": {
+    "payerDebited": true,
+    "payeeCredited": true,
+    "sponsorPaidFee": true,
+    "payerIsNotPayee": true,
+    "payerIsNotSponsor": true,
+    "settled": true,
+    "payerPaidNoFee": true,
+    "sponsorChargedOnChain": true,
+    "refusalRefused": true,
+    "refusalMovedNothing": true
+  },
+  "guardPress": {
+    "what": "The engine press route, end to end: a drawn approval card, the approve press, and a settlement the buyer checked the payee for before signing. The shipping handler ran the quote over HTTP against a live seller, read the payee's badge from the Concordium registry, and spawned the real X402Payer and services/x402/src/pay.mjs for a real transfer. The harness held it on a local integration tree from the harness then at apps/engine/test/x402-live-press.test.ts, patched there only to print the card's lines and the ceiling it drew; That harness is now apps/engine/scripts/x402-live-press.ts, where it moved from that test path at ddad443, after this run.",
+    "stoodInFor": "Everything off the payment path: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were all real.",
+    "ranAt": "2026-11-28T20:20:50Z",
+    "transaction": "2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f",
+    "submissionStatus": {
+      "amount": "500000",
+      "cost": "0",
+      "outcome": "success",
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "status": "finalized",
+      "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "blockHash": "f7f9c25d6b9add6c4216b7a29b7225cc4431339dfebba752cb87f53398142f95",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5380604"
+    },
+    "card": {
+      "result": "Paid the other agent",
+      "paid": "0.5 CCD",
+      "settlement": "2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f",
+      "lines": [
+        "Price: 0.5 CCD",
+        "Pay to: 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+        "Agent badge: Penny · JyP9Wd81dn3JwiAs6agks",
+        "Network: ccd:4221332d34e1694168c2a0c0b3fd0f27",
+        "What you get: Guard reviews a plan, a contract, or a counterparty and returns a risk note.",
+        "Most I can send: 1 CCD per payment",
+        "Before it pays: I only pay agents whose badge is valid now — checked 20:20 UTC."
+      ]
+    },
+    "payerIdentity": "The payer is the existing account 4NmiXhD… at credential 1: getAccountPublicKey(0,0,1) from the gitignored seed reproduces the on-chain credential key of that account exactly, so no account was reprovisioned for this run.",
+    "sellerSelfGate": "[20:20:50] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
+    "why": "This run paid a badged agent and proves the happy path of the approve press, not a refusal. The refusal paths are covered by tests (services/x402/test/payee-gate.mjs) and by the 403 in `refusal`, which was the seller refusing an unbadged buyer before any payment was made."
+  },
+  "mergedPress": {
+    "what": "The same approve press again, from the merged downstream tree rather than a branch that predates it: checkout cb53766fb81ea7d8b34b401ac37eff1457e994ce, the merge of #39's payer-account check into droid/add-concordium. apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the payee's badge was read from the registry, and services/x402/src/pay.mjs made a real sponsored transfer.",
+    "stoodInFor": "Everything off the payment path, as in guardPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.",
+    "ranAt": "2026-11-29T01:19:56Z",
+    "checkout": "cb53766fb81ea7d8b34b401ac37eff1457e994ce",
+    "transaction": "34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
+    "blockHeight": 51428271,
+    "submissionStatus": {
+      "amount": "500000",
+      "cost": "0",
+      "outcome": "success",
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "status": "finalized",
+      "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "blockHash": "db8fcc160832bc46b554ae62d3ac89025a711f8196e9ab473067ad2ff877caf7",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5421060",
+      "energyCost": "635"
+    },
+    "card": {
+      "result": "Paid the other agent",
+      "paid": "0.5 CCD",
+      "settlement": "34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
+      "states": ["ready", "approving", "done"]
+    },
+    "cardStates": "Code-derived, not printed by this run's log, which records the finished card: the approval row is claimed ready, then approving, then done (apps/engine/src/cards/actions.ts:288), the mid-press row is pinned as approving by apps/engine/test/concordium-trust.test.ts, and every state change is pushed to the transport as an in-place edit whose approving bubble reads 'approving…' (apps/engine/src/cards/sender.ts:378). The harness's transport is a plain FakeMessaging in a space that is not a /demo session, so editCard is not a no-op for it. Over /demo the port's editCard is an empty method (apps/engine/src/ports/demo-messaging.ts:66), so a /demo viewer sees the ready card and then the done card, with no approving state in between.",
+    "sellerSelfGate": "[01:19:51] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
+    "balancesAfter": {
+      "payer": 19957685591,
+      "payee": 19784414010,
+      "sponsor": 19924655862
+    },
+    "why": "This is the press a reader can reproduce from the merged tree: it ran with #39's payer-account check in place, X402_PAYER_ACCOUNT set to the payer and credential 1 declared, so the engine refused nothing while the guard that refuses a credential which does not control the payer account was live for the run."
+  }
+}

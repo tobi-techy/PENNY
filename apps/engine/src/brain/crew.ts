@@ -1,3 +1,4 @@
+import type { ConcordiumClient } from '@penny/concordium';
 import { generateText, type LanguageModel, stepCountIs, type Tool, tool } from 'ai';
 import { z } from 'zod';
 import type { ApprovalService } from '../approvals/service.ts';
@@ -100,6 +101,9 @@ export type CrewDeps = {
   /** Open loops and proactive calibration; absent in small unit tests. */
   followup?: FollowUpOps;
   market: MarketPort;
+  concordium?: ConcordiumClient;
+  /** x402 price checks on a peer agent's paid service; absent when X402_QUOTE is off. */
+  x402?: ToolContext['x402'];
   /** Finance's read-only spend summary; absent in small unit tests. */
   finance?: import('../finance/summary.ts').FinancePort;
   /** Adding dollars from another chain; absent in small unit tests. */
@@ -349,6 +353,8 @@ export class Crew {
       memory: this.d.memory,
       mood: this.d.mood,
       market: this.d.market,
+      ...(this.d.concordium ? { concordium: this.d.concordium } : {}),
+      ...(this.d.x402 ? { x402: this.d.x402 } : {}),
       ...(this.d.finance ? { finance: this.d.finance } : {}),
       ...(this.d.funding ? { funding: this.d.funding } : {}),
       botOps: this.d.botOps,
