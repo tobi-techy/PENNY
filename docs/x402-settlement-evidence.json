@@ -164,5 +164,40 @@
     "payerIdentity": "The payer is the existing account 4NmiXhD… at credential 1: getAccountPublicKey(0,0,1) from the gitignored seed reproduces the on-chain credential key of that account exactly, so no account was reprovisioned for this run.",
     "sellerSelfGate": "[20:20:50] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
     "why": "This run paid a badged agent and proves the happy path of the approve press, not a refusal. The refusal paths are covered by tests (services/x402/test/payee-gate.mjs) and by the 403 in `refusal`, which was the seller refusing an unbadged buyer before any payment was made."
+  },
+  "mergedPress": {
+    "what": "The same approve press again, from the merged downstream tree rather than a branch that predates it: checkout cb53766fb81ea7d8b34b401ac37eff1457e994ce, the merge of #39's payer-account check into droid/add-concordium. apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the payee's badge was read from the registry, and services/x402/src/pay.mjs made a real sponsored transfer.",
+    "stoodInFor": "Everything off the payment path, as in guardPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.",
+    "ranAt": "2026-11-29T01:19:56Z",
+    "checkout": "cb53766fb81ea7d8b34b401ac37eff1457e994ce",
+    "transaction": "34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
+    "blockHeight": 51428271,
+    "submissionStatus": {
+      "amount": "500000",
+      "cost": "0",
+      "outcome": "success",
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "status": "finalized",
+      "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "blockHash": "db8fcc160832bc46b554ae62d3ac89025a711f8196e9ab473067ad2ff877caf7",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5421060",
+      "energyCost": "635"
+    },
+    "card": {
+      "result": "Paid the other agent",
+      "paid": "0.5 CCD",
+      "settlement": "34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
+      "states": ["ready", "approving", "done"]
+    },
+    "cardStates": "Code-derived, not printed by this run's log, which records the finished card: the approval row is claimed ready, then approving, then done (apps/engine/src/cards/actions.ts:288), the mid-press row is pinned as approving by apps/engine/test/concordium-trust.test.ts, and every state change is pushed to the transport as an in-place edit whose approving bubble reads 'approving…' (apps/engine/src/cards/sender.ts:378). The harness's transport is a plain FakeMessaging in a space that is not a /demo session, so editCard is not a no-op for it. Over /demo the port's editCard is an empty method (apps/engine/src/ports/demo-messaging.ts:66), so a /demo viewer sees the ready card and then the done card, with no approving state in between.",
+    "sellerSelfGate": "[01:19:51] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
+    "balancesAfter": {
+      "payer": 19957685591,
+      "payee": 19784414010,
+      "sponsor": 19924655862
+    },
+    "why": "This is the press a reader can reproduce from the merged tree: it ran with #39's payer-account check in place, X402_PAYER_ACCOUNT set to the payer and credential 1 declared, so the engine refused nothing while the guard that refuses a credential which does not control the payer account was live for the run."
   }
 }
