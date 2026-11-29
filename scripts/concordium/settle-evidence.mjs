@@ -199,6 +199,7 @@ const evidence = {
     payer: refused.payer,
     httpStatus: refused.httpStatus,
     settled: refused.settled,
+    transaction: refused.transaction ?? null,
     error: refused.error,
     response: refused.response,
     exitCode: refused.exitCode,
@@ -218,8 +219,14 @@ evidence.checks.payerPaidNoFee =
   fee?.senderCost === '0' && fee?.sender === evidence.settlement.payer;
 evidence.checks.sponsorChargedOnChain =
   fee?.sponsor === sponsor && Boolean(fee?.sponsorCost) && `-${fee.sponsorCost}` === d.sponsor;
+// The child reports `settled: null` for any request it signed that came back without a
+// settlement header, because it cannot tell a rejected payload from a silent settlement.
+// A refusal is therefore the seller's own 403 plus no transaction hash; the balances
+// below are what show the control account was charged nothing.
 evidence.checks.refusalRefused =
-  evidence.refusal.httpStatus === 403 && evidence.refusal.settled === false;
+  evidence.refusal.httpStatus === 403 &&
+  evidence.refusal.settled !== true &&
+  evidence.refusal.transaction === null;
 const r = evidence.balances.refusalDelta;
 evidence.checks.refusalMovedNothing = Object.values(r).every((v) => v === '0');
 

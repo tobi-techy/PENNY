@@ -345,8 +345,8 @@ async function auditSettlement() {
     'the refusal is a 403 with no settlement and no transaction',
     'captured run',
     refusal.httpStatus === 403 &&
-      refusal.settled === false &&
-      !refusal.error.includes('"settled":true'),
+      refusal.settled !== true &&
+      (refusal.transaction ?? null) === null,
     `${refusal.httpStatus} ${refusal.response?.error ?? ''}`,
   );
   claim(
