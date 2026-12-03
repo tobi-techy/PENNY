@@ -49,6 +49,7 @@ import { OnboardingService } from './onboarding.ts';
 import { loadRegistry, passportRoutes } from './passport/routes.ts';
 import type { ChainPort } from './ports/chain.ts';
 import type { MessagingPort } from './ports/messaging.ts';
+import { AgeProofsRepo } from './repo/age.ts';
 import { ApprovalsRepo } from './repo/approvals.ts';
 import { BillsRepo } from './repo/bills.ts';
 import { BotsRepo, MessagesRepo, MoodsRepo } from './repo/bots.ts';
@@ -68,6 +69,7 @@ import { InvestQuotesRepo } from './repo/invest-quotes.ts';
 import { LedgerRepo } from './repo/ledger.ts';
 import { UsersRepo } from './repo/users.ts';
 import { defaultJobs, Scheduler } from './scheduler.ts';
+import type { AgeVerifier } from './x402/age.ts';
 import { readPayeeBadge } from './x402/plan.ts';
 
 export type EngineDeps = {
@@ -95,6 +97,11 @@ export type EngineDeps = {
    * enforces, so a plan over it is refused before anything spawns.
    */
   x402PayCeilingAtomic?: string;
+  /**
+   * Checks a Concordium ID age proof through the Node verifier. Absent means no
+   * proof can be made, and paying another agent refuses for want of one.
+   */
+  ageVerify?: AgeVerifier;
   /** Path to config/concordium-agents.json. Defaults to the repo copy. */
   concordiumConfigPath?: string;
   /** Directory holding agents/<slug>/agent-card.json. Defaults to the repo copy. */
@@ -170,6 +177,7 @@ export function createEngine(d: EngineDeps) {
     messages: new MessagesRepo(d.db),
     webhookEvents: new WebhookEventsRepo(d.db),
     attestChallenges: new AttestChallengesRepo(d.db),
+    ageProofs: new AgeProofsRepo(d.db),
     idempotency: new IdempotencyRepo(d.db),
     guardDecisions: new GuardDecisionsRepo(d.db),
     investQuotes: new InvestQuotesRepo(d.db),
@@ -395,6 +403,10 @@ export function createEngine(d: EngineDeps) {
     payeeBadge: (account) =>
       readPayeeBadge(d.concordium, account, loadRegistry(passportDeps)?.agents ?? [], now),
     ...(d.x402PayCeilingAtomic ? { payCeilingAtomic: d.x402PayCeilingAtomic } : {}),
+    // The age proof, read at press time from the table the verify route writes.
+    // Not carried on the card: a card drawn before a proof verified must not pass
+    // on the strength of one pressed later.
+    standingAge: (userId: string) => repos.ageProofs.latestVerified(userId),
     // The press asks the seller again which account it wants paid, through the
     // same quote reader the card was drawn from. A quote that no longer asks for
     // the card's payee stops the payment instead of paying the new account.
@@ -677,11 +689,13 @@ export function createEngine(d: EngineDeps) {
       ...(d.attestAppId ? { attestAppId: d.attestAppId } : {}),
       webhookEvents: repos.webhookEvents,
       idempotency: repos.idempotency,
+      ageProofs: repos.ageProofs,
       webhookSecret: d.webhookSecret,
       onInbound: (evt) => handleInbound(inboundDeps, evt),
       enrollLimiter: new RateLimiter(10, 60_000),
       approvalLimiter: new RateLimiter(60, 60_000),
       ...(d.privacy ? { privacy: d.privacy } : {}),
+      ...(d.ageVerify ? { ageVerify: d.ageVerify } : {}),
       log: d.log,
     }),
   );

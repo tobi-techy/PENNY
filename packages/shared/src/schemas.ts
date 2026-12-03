@@ -442,3 +442,180 @@ export const SpectrumMessagesEvent = z.looseObject({
   }),
 });
 export type SpectrumMessagesEvent = z.infer<typeof SpectrumMessagesEvent>;
+
+// ---------- Concordium ID age proofs (zero knowledge, over `dob`) ----------
+//
+// One question is asked of the person's Concordium ID credential: is your date of
+// birth before the bound this build computes? The answer is a zero-knowledge range
+// proof, so the verifier learns "yes" or "no" and nothing else — no birth date, no
+// name, no attribute value at all. The proof is produced holder-side, with the
+// credential secret the holder alone has; the engine only ever checks one.
+//
+// The shapes below are the wire between the iOS prover and this side, and they are
+// pinned by test/schemas.test.ts so the two cannot drift.
+
+/** The one age this build asks about. */
+export const AGE_MIN = 18;
+
+/**
+ * The floor of the range. A range proof has to be bounded on both sides, and no
+ * living identity was issued with a birth date before 1800: the proof says "born
+ * between 1800 and the bound", never "born on" any day.
+ */
+export const AGE_FLOOR = '18000101';
+
+/** How long one verified proof stands before the person proves again. */
+export const AGE_PROOF_TTL_MS = 30 * 24 * 60 * 60_000;
+
+/** A challenge, and the presentation context that answers it: 32 raw bytes, hex. */
+export const AgeChallenge = z.string().regex(/^[0-9a-f]{64}$/, 'must be 32 bytes as hex');
+export type AgeChallenge = z.infer<typeof AgeChallenge>;
+
+/** A credential id as the SDK writes it: the subject the proof is made for. */
+export const AccountDid = z
+  .string()
+  .regex(/^did:ccd:(testnet|mainnet):cred:[0-9a-f]{96}$/, 'not a Concordium account DID');
+export type AccountDid = z.infer<typeof AccountDid>;
+
+/**
+ * The bound this build computes for `now`: the first day of the year `minAge`
+ * years back. Someone born before it is `minAge` on 1 January of this year and so
+ * certainly `minAge` today, which is the only thing the proof claims.
+ */
+export function ageUpperBound(now: Date, minAge = AGE_MIN): string {
+  const year = String(now.getUTCFullYear() - minAge).padStart(4, '0');
+  return `${year}0101`;
+}
+
+export const AgeRangeStatement = z
+  .object({
+    type: z.literal('AttributeInRange'),
+    attributeTag: z.literal('dob'),
+    /** YYYYMMDD, inclusive low end. */
+    lower: z.string().regex(/^\d{8}$/),
+    /** YYYYMMDD, the exclusive high end: born before this. */
+    upper: z.string().regex(/^\d{8}$/),
+  })
+  .strict();
+export type AgeRangeStatement = z.infer<typeof AgeRangeStatement>;
+
+/** The one statement this build asks for, as the SDK takes it: an array of ranges. */
+export function ageStatement(now: Date, minAge = AGE_MIN): AgeRangeStatement[] {
+  return [
+    {
+      type: 'AttributeInRange',
+      attributeTag: 'dob',
+      lower: AGE_FLOOR,
+      upper: ageUpperBound(now, minAge),
+    },
+  ];
+}
+
+export const AgeCredentialStatement = z
+  .object({
+    /** The DID the credential is claimed for; the verifier checks it against the proof. */
+    id: AccountDid,
+    statement: z.array(AgeRangeStatement).length(1),
+  })
+  .strict();
+export type AgeCredentialStatement = z.infer<typeof AgeCredentialStatement>;
+
+/**
+ * What the engine mints, and what `sdk.verifyPresentation` echoes back once the
+ * presentation checks out. `challenge` is the hex of the 32 bytes the engine drew.
+ */
+export const AgeProofRequest = z
+  .object({
+    challenge: AgeChallenge,
+    credentialStatements: z.array(AgeCredentialStatement).length(1),
+  })
+  .strict();
+export type AgeProofRequest = z.infer<typeof AgeProofRequest>;
+
+/**
+ * A presentation as the prover writes it. Loose on purpose: the bytes inside
+ * `proof` and each credential's `proof` are the SDK's, not ours, and the engine
+ * hands the whole thing to `sdk.verifyPresentation` rather than re-encoding it.
+ * What is pinned is what this side reads: the challenge it answers, the type, and
+ * that there is exactly one credential.
+ */
+export const AgePresentation = z.looseObject({
+  presentationContext: AgeChallenge,
+  type: z.literal('VerifiablePresentation'),
+  proof: z.unknown(),
+  verifiableCredential: z.array(z.unknown()).length(1),
+});
+export type AgePresentation = z.infer<typeof AgePresentation>;
+
+/** The device-signed body that asks for a fresh challenge. */
+export const AgeChallengeBody = z
+  .object({
+    accountId: NearAccountId,
+    timestamp: z.number().int().nonnegative(),
+    /**
+     * The Concordium ID credential's DID the person will prove with. The challenge is
+     * minted for it and the proof has to come back for the same one, so a request
+     * drawn for one credential cannot be answered with another.
+     */
+    did: AccountDid,
+    /** base64url ed25519 (64 bytes) over ageChallengeMessage(). */
+    signature: Base64Url.length(86),
+    appAssertion: z.string().max(16_384).optional(),
+  })
+  .strict();
+export type AgeChallengeBody = z.infer<typeof AgeChallengeBody>;
+
+export const AgeChallengeResponse = z
+  .object({
+    challenge: AgeChallenge,
+    minAge: z.literal(AGE_MIN),
+    network: z.enum(['testnet', 'mainnet']),
+    upper: z.string().regex(/^\d{8}$/),
+    /** The request the prover answers. It carries the same challenge it is minted under. */
+    request: AgeProofRequest,
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+export type AgeChallengeResponse = z.infer<typeof AgeChallengeResponse>;
+
+/** The body that hands back a presentation for a challenge this build minted. */
+export const AgeVerifyBody = z
+  .object({
+    accountId: NearAccountId,
+    timestamp: z.number().int().nonnegative(),
+    /** base64url ed25519 (64 bytes) over ageVerifyMessage(). */
+    signature: Base64Url.length(86),
+    challenge: AgeChallenge,
+    presentation: AgePresentation,
+    appAssertion: z.string().max(16_384).optional(),
+  })
+  .strict();
+export type AgeVerifyBody = z.infer<typeof AgeVerifyBody>;
+
+export const AgeVerifyResponse = z
+  .object({
+    ok: z.literal(true),
+    minAge: z.literal(AGE_MIN),
+    /** The range the accepted proof covered, verbatim: lower..upper, YYYYMMDD. */
+    range: z
+      .object({ lower: z.string().regex(/^\d{8}$/), upper: z.string().regex(/^\d{8}$/) })
+      .strict(),
+    /** When this verification stops standing. Past it the payment gate refuses again. */
+    validUntil: z.iso.datetime(),
+  })
+  .strict();
+export type AgeVerifyResponse = z.infer<typeof AgeVerifyResponse>;
+
+/** The message the enrolled device signs to ask for a challenge. */
+export function ageChallengeMessage(accountId: string, did: string, timestampSec: number): string {
+  return `penny-age:challenge:v1:${accountId}:${did}:${timestampSec}`;
+}
+
+/** The message the enrolled device signs to hand back a presentation. */
+export function ageVerifyMessage(
+  accountId: string,
+  challenge: string,
+  timestampSec: number,
+): string {
+  return `penny-age:verify:v1:${accountId}:${challenge}:${timestampSec}`;
+}

@@ -1,6 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { chainAdapterFromEnv, OneClickClient, PriceFeed, toBaseUnits } from '@penny/chain';
 import { ConcordiumClient } from '@penny/concordium';
+import { AGE_MIN } from '@penny/shared';
 import type { LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { createEngine, type Engine } from './app.ts';
@@ -28,6 +29,7 @@ import { FakeMessaging, type MessagingPort } from './ports/messaging.ts';
 import { RealChain } from './ports/real-chain.ts';
 import { SpectrumMessaging } from './ports/spectrum.ts';
 import { DemoRepo } from './repo/demo.ts';
+import { AgeVerifier } from './x402/age.ts';
 import { payBootProblems } from './x402/config.ts';
 import { X402Payer } from './x402/payer.ts';
 
@@ -242,6 +244,18 @@ const payer = new X402Payer({
 });
 const x402Pay = (input: { url: string; amountAtomic: string; payTo?: string }) => payer.pay(input);
 
+// The age verifier is its own child: it needs no seed, only the network and the
+// age, so it is built whether or not this build can pay. Paying is what needs
+// both, and the payment gate is where they meet.
+const ageVerify = new AgeVerifier({
+  scriptPath: inRepo(env.AGE_VERIFY_SCRIPT),
+  network: env.CONCORDIUM_NETWORK,
+  minAge: AGE_MIN,
+  env: process.env,
+  cwd: repoRoot,
+  log,
+});
+
 // /demo: demo accounts are never created on chain, so the decorator answers the
 // "is this key on this account" read from enrollment and refuses to broadcast.
 // Production accounts pass straight through to the real adapter.
@@ -270,6 +284,7 @@ const engine = createEngine({
   ...(concordium ? { concordium } : {}),
   ...(x402 ? { x402 } : {}),
   ...(x402MaxAtomic ? { x402Pay, x402PayCeilingAtomic: x402MaxAtomic } : {}),
+  ageVerify,
   ...(invest ? { invest } : {}),
   ...(funding ? { funding } : {}),
   relayerMaxDepositYocto,
