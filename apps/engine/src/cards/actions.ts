@@ -76,6 +76,13 @@ export class CardActions {
       /** The most CCD this build will send in one payment, atomic. */
       payCeilingAtomic?: string;
       /**
+       * The payer's newest verified age proof, read from `age_proofs` at press
+       * time. It may have run out since; the plan tells those two apart.
+       * Absent means no proof, which refuses every peer payment: the card's
+       * presence is not evidence that the person proved anything.
+       */
+      standingAge?: (userId: string) => Promise<{ validUntil: Date | null } | null>;
+      /**
        * Ask the seller which account it wants paid, right before the payer is
        * started: the same read the card was drawn from. A seller that names a
        * different account now has its payment refused, so a payee that moves
@@ -291,6 +298,12 @@ export class CardActions {
     let badge: PayeeBadge;
     let verdict: ReturnType<typeof evaluatePayAgent>;
     try {
+      // The proof of age, read now: paying another agent is the thing that proof
+      // unlocks, so a build with no proof that still stands refuses here before
+      // any chain read is spent on a payment that could not have gone out.
+      const age = (this.d.standingAge ? await this.d.standingAge(row.userId) : null) ?? {
+        validUntil: null,
+      };
       // The registry, read now: not the badge this card was drawn with. No client
       // means no badge, and no badge means no payment.
       badge = this.d.payeeBadge
@@ -318,6 +331,7 @@ export class CardActions {
       verdict = evaluatePayAgent({
         plan: paying,
         badge,
+        age,
         now: this.d.now(),
         ...(this.d.payCeilingAtomic !== undefined
           ? { ceilingAtomic: this.d.payCeilingAtomic }

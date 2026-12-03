@@ -142,6 +142,12 @@ const BaseEnv = z.object({
     .default('0.05'),
   /** The Node payer the engine spawns; it signs with @concordium/web-sdk. */
   X402_PAY_SCRIPT: z.string().default('services/x402/src/pay.mjs'),
+  /**
+   * The Node verifier the engine spawns to check a Concordium ID age proof. Its
+   * settings are `CONCORDIUM_NETWORK` (testnet only) and AGE_MIN, which is fixed
+   * at 18 in the shared schema: there is nothing else to point it at.
+   */
+  AGE_VERIFY_SCRIPT: z.string().default('services/x402/src/age-verify.mjs'),
 
   /**
    * Serves the public /demo: a judge gets a throwaway thread that runs the real

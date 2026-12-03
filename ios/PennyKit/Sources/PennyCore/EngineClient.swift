@@ -91,6 +91,35 @@ public struct EngineClient: Sendable {
                            body: CanonicalJSON.data(.object([:])), idempotencyKey: idempotencyKey)
     }
 
+    // POST /v1/me/age/challenge {accountId, timestamp, did, signature} -> the request to prove
+    public func ageChallenge(accountId: String, did: String, timestamp: Int, signature: String,
+                             idempotencyKey: String = UUID().uuidString) async throws -> Data {
+        let body = CanonicalJSON.data(.object([
+            "accountId": .string(accountId),
+            "timestamp": .number(Double(timestamp)),
+            "did": .string(did),
+            "signature": .string(signature),
+        ]))
+        return try await send("POST", "/v1/me/age/challenge", cardToken: nil, body: body,
+                              idempotencyKey: idempotencyKey)
+    }
+
+    // POST /v1/me/age/verify {accountId, timestamp, signature, challenge, presentation} -> validUntil
+    public func ageVerify(accountId: String, timestamp: Int, signature: String, challenge: String,
+                          presentation: Data, idempotencyKey: String = UUID().uuidString) async throws -> Data {
+        // The presentation is the SDK's bytes, parsed here only to sit inside the body:
+        // the engine hands it to the verifier whole, so nothing is re-derived from it.
+        let body = CanonicalJSON.data(.object([
+            "accountId": .string(accountId),
+            "timestamp": .number(Double(timestamp)),
+            "signature": .string(signature),
+            "challenge": .string(challenge),
+            "presentation": try JSONParser.parse(presentation),
+        ]))
+        return try await send("POST", "/v1/me/age/verify", cardToken: nil, body: body,
+                              idempotencyKey: idempotencyKey)
+    }
+
     // POST /v1/cards/by-token/:token/unfreeze {deviceId, signature}: Face ID with the frozen key
     public func unfreeze(_ token: CardToken, deviceId: String, signature: Data,
                          idempotencyKey: String = UUID().uuidString) async throws {

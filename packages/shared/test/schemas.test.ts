@@ -1,5 +1,22 @@
 import { describe, expect, test } from 'bun:test';
-import { Approval, EnrollBody, IntentPlan, NearAccountId, SubmitBody } from '../src/index.ts';
+import {
+  AccountDid,
+  AGE_FLOOR,
+  AgeChallenge,
+  AgeChallengeResponse,
+  AgeProofRequest,
+  AgeVerifyBody,
+  AgeVerifyResponse,
+  Approval,
+  ageChallengeMessage,
+  ageStatement,
+  ageUpperBound,
+  ageVerifyMessage,
+  EnrollBody,
+  IntentPlan,
+  NearAccountId,
+  SubmitBody,
+} from '../src/index.ts';
 
 describe('IntentPlan', () => {
   test('accepts each kind', () => {
@@ -116,5 +133,124 @@ describe('Approval', () => {
     expect(Approval.safeParse(a).success).toBe(true);
     expect(Approval.safeParse({ ...a, nonce: '-1' }).success).toBe(false);
     expect(Approval.safeParse({ ...a, status: 'done' }).success).toBe(false);
+  });
+});
+
+describe('age proof wire shape', () => {
+  const DID = `did:ccd:testnet:cred:${'ab'.repeat(48)}`;
+  const CHALLENGE = 'c'.repeat(64);
+  /** One presentation as the SDK writes it: its bytes are the SDK's, not ours. */
+  const presentation = {
+    presentationContext: CHALLENGE,
+    type: 'VerifiablePresentation',
+    proof: { threshold: 1, proofs: [] },
+    verifiableCredential: [{ type: ['VerifiableCredential'] }],
+  };
+
+  test('the device signs a message that names the account and the DID', () => {
+    expect(ageChallengeMessage('tobi.penny.near', DID, 1_760_000_000)).toBe(
+      `penny-age:challenge:v1:tobi.penny.near:${DID}:1760000000`,
+    );
+    expect(ageVerifyMessage('tobi.penny.near', CHALLENGE, 1_760_000_000)).toBe(
+      `penny-age:verify:v1:tobi.penny.near:${CHALLENGE}:1760000000`,
+    );
+  });
+
+  test('a challenge is 32 bytes as hex, and a DID is a Concordium account DID', () => {
+    expect(AgeChallenge.safeParse(CHALLENGE).success).toBe(true);
+    expect(AgeChallenge.safeParse('c'.repeat(62)).success).toBe(false);
+    expect(AgeChallenge.safeParse('C'.repeat(64)).success).toBe(false);
+    expect(AccountDid.safeParse(DID).success).toBe(true);
+    expect(AccountDid.safeParse('did:ccd:testnet:cred:ab').success).toBe(false);
+    expect(AccountDid.safeParse('did:ccd:devnet:cred:' + 'ab'.repeat(48)).success).toBe(false);
+  });
+
+  test('the request asks one range over dob, with the upper the engine computed', () => {
+    const now = new Date('2026-11-05T19:00:00Z');
+    expect(ageUpperBound(now)).toBe('20080101');
+    expect(ageStatement(now)).toEqual([
+      { type: 'AttributeInRange', attributeTag: 'dob', lower: AGE_FLOOR, upper: '20080101' },
+    ]);
+    const request = {
+      challenge: CHALLENGE,
+      credentialStatements: [{ id: DID, statement: ageStatement(now) }],
+    };
+    expect(AgeProofRequest.safeParse(request).success).toBe(true);
+    expect(
+      AgeProofRequest.safeParse({
+        ...request,
+        credentialStatements: [{ id: DID, statement: [] }],
+      }).success,
+    ).toBe(false);
+  });
+
+  test('a challenge response echoes the challenge it was minted under', () => {
+    const now = new Date('2026-11-05T19:00:00Z');
+    const res = {
+      challenge: CHALLENGE,
+      minAge: 18,
+      network: 'testnet',
+      upper: ageUpperBound(now),
+      request: {
+        challenge: CHALLENGE,
+        credentialStatements: [{ id: DID, statement: ageStatement(now) }],
+      },
+      expiresAt: '2026-11-05T19:10:00Z',
+    };
+    const parsed = AgeChallengeResponse.parse(res);
+    expect(parsed.request.challenge).toBe(parsed.challenge);
+    expect(parsed.request.credentialStatements[0]?.id).toBe(DID);
+    expect(AgeChallengeResponse.safeParse({ ...res, minAge: 21 }).success).toBe(false);
+    expect(AgeChallengeResponse.safeParse({ ...res, network: 'devnet' }).success).toBe(false);
+  });
+
+  test('a presentation answers one challenge with exactly one credential', () => {
+    const body = {
+      accountId: 'tobi.penny.near',
+      timestamp: 1_760_000_000,
+      signature: 'A'.repeat(86),
+      challenge: CHALLENGE,
+      presentation,
+    };
+    expect(AgeVerifyBody.safeParse(body).success).toBe(true);
+    expect(
+      AgeVerifyBody.safeParse({
+        ...body,
+        presentation: { ...presentation, verifiableCredential: [] },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgeVerifyBody.safeParse({
+        ...body,
+        presentation: {
+          ...presentation,
+          verifiableCredential: [{ type: ['VerifiableCredential'] }, { type: ['Other'] }],
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgeVerifyBody.safeParse({
+        ...body,
+        presentation: { ...presentation, presentationContext: 'c'.repeat(62) },
+      }).success,
+    ).toBe(false);
+    expect(
+      AgeVerifyBody.safeParse({ ...body, presentation: { ...presentation, type: 'Credential' } })
+        .success,
+    ).toBe(false);
+  });
+
+  test('a verified answer names the range it covered and when it stops standing', () => {
+    const res = {
+      ok: true,
+      minAge: 18,
+      range: { lower: AGE_FLOOR, upper: '20080101' },
+      validUntil: '2027-01-01T00:00:00Z',
+    };
+    expect(AgeVerifyResponse.safeParse(res).success).toBe(true);
+    expect(AgeVerifyResponse.safeParse({ ...res, ok: false }).success).toBe(false);
+    expect(
+      AgeVerifyResponse.safeParse({ ...res, range: { lower: AGE_FLOOR, upper: '2008' } }).success,
+    ).toBe(false);
   });
 });
