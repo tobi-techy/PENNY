@@ -48,17 +48,30 @@ it cannot start without.
 - **What it is**: the testnet identity seed file the provisioning stage writes as
   `.concordium/seed.txt` (`bun run concordium:setup`), the seed whose credential 0
   is the sponsor `3YYM…`.
-- **Where it goes**: a host path named by `PENNY_X402_SEED_FILE`, mounted
-  read-only at `/run/secrets/concordium-seed.txt`. It is not in this repository,
-  not in the image, and `deploy/secrets/` is gitignored.
-- **What it must not be**: a seed pasted into an env value, a commit, a PR body or
-  a log line. Name the credential, never the key material (CREW.md).
+- **Exactly where it goes**: copy it to the host path
+  `/home/<you>/penny/deploy/secrets/concordium-seed.txt` — the checkout's
+  `deploy/secrets/`, which is gitignored and never in a commit — set the file to
+  `0600` and owned by the user that runs compose, and set exactly this line in
+  `deploy/.env`:
 
-Without it the facilitator exits at boot with
-`no Concordium seed; set PENNY_CONCORDIUM_SEED or run the account stage`,
-before it serves anything. That is the whole failure mode: the seller still quotes
-(and its `/health` still publishes `payTo`), and every `/verify` and `/settle`
-fails closed.
+  ```
+  PENNY_X402_SEED_FILE=secrets/concordium-seed.txt
+  ```
+
+  The value is relative, and compose resolves it against `deploy/`, so it is the
+  file above. The container reads it read-only at
+  `/run/secrets/concordium-seed.txt`; it is not in this repository and not in the
+  image. An absolute host path works the same way if you keep the seed elsewhere.
+- **What it must not be**: a seed pasted into an env value, a commit, a PR body or
+  a log line. Name the credential, never the key material (CREW.md). No example in
+  this repository contains a seed, only the variable name and the path.
+
+**The facilitator cannot boot without it.** Without the seed it exits at boot with
+`no Concordium seed; set PENNY_CONCORDIUM_SEED or run the account stage`, before it
+serves anything. That is the whole failure mode: the seller still quotes (and its
+`/health` still publishes `payTo`), and every `/verify` and `/settle` fails closed.
+After `up`, `docker compose --env-file deploy/.env -f deploy/compose.yaml logs
+facilitator` shows the sponsor line instead of that error.
 
 Everything else in `deploy/env.example` is public: addresses, credential numbers,
 the price, the fee bound.
