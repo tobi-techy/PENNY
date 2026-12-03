@@ -17,6 +17,7 @@
 // Runs on Node: it imports the payment client, which needs web-sdk 12.
 //
 //   node scripts/concordium/settle-evidence.mjs [--url http://localhost:4020/guard/review]
+//   node scripts/concordium/settle-evidence.mjs --record-press <key> <capture.json>
 //
 // Writes docs/x402-settlement-evidence.json (public facts only) and prints a
 // markdown block to paste into the docs.
@@ -51,7 +52,10 @@ const carriedPresses = (() => {
 
 const args = process.argv.slice(2);
 const urlFlag = args.indexOf('--url');
-const recordFlag = args.indexOf('--record-main-press');
+const recordFlag = args.indexOf('--record-press');
+// The first press written by this script took its name from the flag, and one doc
+// cites that exact command; keep it as the alias for the `mainPress` key.
+const legacyRecordFlag = args.indexOf('--record-main-press');
 const url = urlFlag >= 0 ? args[urlFlag + 1] : 'http://localhost:4020/guard/review?topic=acme-ltd';
 const origin = new URL(url).origin;
 
@@ -170,6 +174,18 @@ function assertCapture(capture) {
   if (!Array.isArray(capture.lines) || !capture.lines.every((l) => typeof l === 'string')) {
     fail('lines');
   }
+  for (const key of ['what', 'stoodInFor']) {
+    if (capture[key] !== undefined && !isString(capture[key])) fail(`${key} (present but blank)`);
+  }
+}
+
+/** The keys a press record may sit under: every one ends in `Press`, as carriedPresses expects. */
+function assertPressKey(key) {
+  if (!/^[a-z][A-Za-z]*Press$/.test(key)) {
+    throw new Error(
+      `press key "${key}" must look like rehearsalPress or mainPress, not arbitrary text`,
+    );
+  }
 }
 
 /** "0.5 CCD" -> 500000n, and null for anything else, so a paid line cannot be skipped. */
@@ -193,7 +209,8 @@ function ccdToAtomic(line) {
  * JSON.stringify expands short arrays that the repo's formatter inlines, and the CI
  * check job runs that formatter.
  */
-async function recordMainPress(capturePath) {
+async function recordPress(key, capturePath) {
+  assertPressKey(key);
   const capture = JSON.parse(readFileSync(capturePath, 'utf8'));
   assertCapture(capture);
   const printed = (prefix) =>
@@ -231,8 +248,12 @@ async function recordMainPress(capturePath) {
 
   const balancesAfter = await readAll();
   const record = {
-    what: `The approve press on the shipped tree: ${capture.checkout} (main ${capture.base} plus the signer-shape fix that press depends on). apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the engine spawned services/x402/src/pay.mjs, which read the payee's badge, signed a sponsored transfer and settled.`,
-    stoodInFor: `Everything off the payment path, as in guardPress and mergedPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.`,
+    what:
+      capture.what ??
+      `The approve press on the shipped tree: ${capture.checkout} (main ${capture.base} plus the signer-shape fix that press depends on). apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the engine spawned services/x402/src/pay.mjs, which read the payee's badge, signed a sponsored transfer and settled.`,
+    stoodInFor:
+      capture.stoodInFor ??
+      `Everything off the payment path, as in guardPress and mergedPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.`,
     ranAt: capture.ranAt,
     checkout: capture.checkout,
     baseCheckout: capture.base,
@@ -286,17 +307,25 @@ async function recordMainPress(capturePath) {
   if (failed.length) throw new Error(`refusing to record a press that fails: ${failed.join(', ')}`);
 
   const doc = JSON.parse(readFileSync(OUT, 'utf8'));
-  doc.mainPress = record;
+  if (typeof doc[key] === 'object' && doc[key] !== null) {
+    throw new Error(
+      `${key} already records ${doc[key].transaction}; a second press goes under a new key, never over an old record`,
+    );
+  }
+  doc[key] = record;
   writeFileSync(OUT, `${JSON.stringify(doc, null, 2)}\n`);
-  console.log(`recorded mainPress ${settlement} at block ${record.blockHeight}`);
+  console.log(`recorded ${key} ${settlement} at block ${record.blockHeight}`);
   console.log('checks', record.checks);
   return record;
 }
 
-if (recordFlag >= 0) {
-  const capturePath = args[recordFlag + 1];
-  if (!capturePath) throw new Error('--record-main-press needs the capture file the press left');
-  await recordMainPress(capturePath);
+if (recordFlag >= 0 || legacyRecordFlag >= 0) {
+  const key = recordFlag >= 0 ? args[recordFlag + 1] : 'mainPress';
+  const capturePath = recordFlag >= 0 ? args[recordFlag + 2] : args[legacyRecordFlag + 1];
+  if (!key)
+    throw new Error('--record-press needs a key, as in --record-press rehearsalPress <capture>');
+  if (!capturePath) throw new Error('--record-press needs the capture file the press left');
+  await recordPress(key, capturePath);
   process.exit(0);
 }
 
