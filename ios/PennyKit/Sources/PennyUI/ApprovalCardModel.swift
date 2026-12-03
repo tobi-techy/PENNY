@@ -378,6 +378,15 @@ public struct ActionSummary: Identifiable, Hashable, Sendable {
             }
             return [ActionSummary(id: 0, title: approval.title, lines: lines)]
         }
+        // A pay carries no NEAR action either: the press seals the plan that pays a Concordium
+        // account, so show the account it credits and the atomic amount the plan names.
+        if let paying = approval.payAgentFields {
+            return [ActionSummary(id: 0, title: approval.title, lines: [
+                "Pays: \(paying.payee)",
+                "Amount: \(CcdAmount.display(atomic: paying.amountAtomic)) CCD",
+                "Agent: \(PlainText.safe(paying.badge.agent))",
+            ])]
+        }
         // A write (or new bot) carries no NEAR actions: the signature seals the plan, so show
         // every argument in full, never just what fits on the card.
         if approval.kind.isPlanSigned {
