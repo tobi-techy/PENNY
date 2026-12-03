@@ -123,6 +123,7 @@ public enum CardKind: String, CaseIterable, Sendable {
         case .payBill: self = .bill
         case .errand: self = .errand
         case .createBot: self = .bot
+        case .write: self = .write
         case .grantBot: self = .bot
         // pay_agent shows as the bill card: same tag, same "Paid" settle line, and its
         // "Pay with Face ID" verb already reads right for a CCD payment.

@@ -178,6 +178,16 @@ describe('pay_agent agrees between the engine and the iPhone', () => {
       );
     }
     expect(modelReason).toContain('case .payAgent: verb = "Pay"');
+
+    // CardKind picks the art and the sheet's tag; every kind needs a row, and pay_agent is the
+    // bill card. An arm dropped here is a build error on a Mac and nothing here would hear it.
+    const cardKindInit = swiftBody(cardModel, 'init(_ kind: ApprovalKind) {');
+    const arms = [...cardKindInit.matchAll(/case \.(\w+): self = \.(\w+)/g)].map(
+      (m) => `${m[1]}=${m[2]}`,
+    );
+    expect(sorted(arms.map((arm) => arm.slice(0, arm.indexOf('='))))).toEqual(sorted(cases.keys()));
+    expect(arms).toContain('payAgent=bill');
+    expect(arms).toContain('write=write');
   });
 
   test('the phone parses exactly the plan keys the wire schema allows', () => {
