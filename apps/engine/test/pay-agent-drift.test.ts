@@ -168,6 +168,16 @@ describe('pay_agent agrees between the engine and the iPhone', () => {
     expect(reason).toContain(
       'case "pay_agent": return "Approve paying \\(CcdAmount.display(atomic: intent.amount)) CCD"',
     );
+
+    // Approval.swift phrases the same sheet from its own switch over kind, so the model and the
+    // ticket have to name every kind too: a missing arm there stops the phone compiling.
+    const modelReason = swiftBody(approval, 'public var faceIDReason: String {');
+    for (const name of cases.keys()) {
+      expect(modelReason, `no Face ID reason in Approval.swift for .${name}`).toContain(
+        `case .${name}:`,
+      );
+    }
+    expect(modelReason).toContain('case .payAgent: verb = "Pay"');
   });
 
   test('the phone parses exactly the plan keys the wire schema allows', () => {

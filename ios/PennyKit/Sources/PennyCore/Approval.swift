@@ -171,6 +171,7 @@ public struct Approval: Equatable, Sendable {
         case .invest: verb = "Approve"
         case .send: verb = "Send"
         case .payBill: verb = "Pay"
+        case .payAgent: verb = "Pay"
         case .errand: verb = "Hire for"
         case .createBot: verb = "Approve"
         case .write: verb = "Approve"
