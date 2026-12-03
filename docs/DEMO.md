@@ -104,8 +104,8 @@ The recorded card, so you recognise the shape on the day:
 - `Pay to: 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`
 - `Agent badge: Penny · JyP9Wd81dn3JwiAs6agks`
 - `Network: ccd:4221332d34e1694168c2a0c0b3fd0f27`
-- `Most I can send: 1 CCD per payment`
-- `Before it pays: I only pay agents whose badge is valid now — checked 20:20 UTC.`
+
+Those four rows are the whole card. The card's data carries seven: `What you get`, `Most I can send: 1 CCD per payment` and `Before it pays: I only pay agents whose badge is valid now — checked 20:20 UTC` are appended in `apps/engine/src/concordium/trust.ts:352-383`, and the draw keeps the first four — `card.lines.slice(0, 4)`, `apps/engine/src/cards/render.ts:160` — so the image shows the price, the payee, the badge and the network and nothing else. Say the cap and the gate sentence aloud rather than pointing at them: they are in the card's data, not in the drawn picture, and the card layout is not changing this week.
 
 and it came back `result: Paid the other agent`, `paid: 0.5 CCD`, with the hash in the thread. Point at the hash, open `https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f`, hold. Say: *"That is a real testnet payment: Guard quoted 0.5 CCD, I pressed pay on the card that carried the quote, and it settled."*
 

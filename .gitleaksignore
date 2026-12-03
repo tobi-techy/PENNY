@@ -1,4 +1,10 @@
-# Fake 43-char card tokens in test fixtures, replaced by built values in a later
-# commit. Pinned by exact fingerprint; nothing else is ignored.
+# Two kinds of false positive, both pinned by exact fingerprint and nothing else:
+# fake 43-char card tokens in test fixtures (replaced by built values in a later
+# commit), and one type declaration plus one test-name string that the
+# generic-api-key rule reads as key material. Neither is a secret, and no rule,
+# path or commit is exempted, so every other file and every other finding still
+# fails the scan.
 6a9d4762ec9b1bf13d2a33644297cd8cb90dc3c8:apps/web/test/card.test.ts:generic-api-key:5
 eae0b2f7ee7fcf69515d8b66f5c016ba343138d7:ios/PennyKit/Tests/PennyCoreTests/LiveCardTests.swift:generic-api-key:30
+25cb4c00ec71b41adb389708320419e48516496b:ios/PennyKit/Sources/PennyCore/Signing.swift:generic-api-key:18
+d89a82bf86db2a14c3fdd0d93315495836d1afc3:packages/chain/test/adapter.test.ts:generic-api-key:154
