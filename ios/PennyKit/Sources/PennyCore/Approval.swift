@@ -11,9 +11,14 @@ public enum ApprovalKind: String, Sendable, CaseIterable {
     case createBot = "create_bot"
     case write
     case grantBot = "grant_bot"
+    /// Paying another agent over x402: atomic CCD to a Concordium account, no NEAR action.
+    case payAgent = "pay_agent"
 
     /// These approvals carry no NEAR actions; the device signs the plan message instead.
-    public var isPlanSigned: Bool { self == .createBot || self == .write || self == .grantBot }
+    /// Same four kinds as PLAN_SIGNED_KINDS in packages/shared/src/schemas.ts.
+    public var isPlanSigned: Bool {
+        self == .createBot || self == .write || self == .grantBot || self == .payAgent
+    }
 }
 
 public enum ApprovalStatus: String, Sendable {
@@ -34,6 +39,43 @@ public struct Fact: Equatable, Sendable, Hashable {
     public init(label: String, value: String) {
         self.label = label
         self.value = value
+    }
+}
+
+/// The pay_agent plan a card carries, mirrors `PayAgentPlan` in apps/engine/src/x402/plan.ts.
+/// Parsed strict at every level: unknown keys are rejected and the payee is a Concordium account.
+public struct PayAgentFields: Equatable, Sendable {
+    public struct Badge: Equatable, Sendable {
+        public let agent: String
+        public let badge: String
+        public let checkedAt: Date
+
+        public init(agent: String, badge: String, checkedAt: Date) {
+            self.agent = agent
+            self.badge = badge
+            self.checkedAt = checkedAt
+        }
+    }
+
+    public let kind: String
+    public let url: String
+    public let payee: String
+    public let amountAtomic: String
+    public let asset: String
+    public let network: String
+    public let badge: Badge
+    public let expiresAt: Date
+
+    public init(kind: String, url: String, payee: String, amountAtomic: String, asset: String,
+                network: String, badge: Badge, expiresAt: Date) {
+        self.kind = kind
+        self.url = url
+        self.payee = payee
+        self.amountAtomic = amountAtomic
+        self.asset = asset
+        self.network = network
+        self.badge = badge
+        self.expiresAt = expiresAt
     }
 }
 
@@ -107,6 +149,9 @@ public struct Approval: Equatable, Sendable {
 
     /// Builds the exact NEP-366 DelegateAction the device signs.
     public func delegateAction(publicKey: NearPublicKey) throws -> DelegateAction {
+        // Plan-signed approvals carry no NEAR action, and an empty delegate action must never be
+        // constructible: the age of a card tap alone paying 0.5 CCD. Refuse instead of signing it.
+        guard !kind.isPlanSigned else { throw PennyError.invalidResponse("delegateAction on a plan-signed approval") }
         guard let nonceValue = UInt64(nonce), String(nonceValue) == nonce else { throw PennyError.invalidResponse("nonce") }
         guard let heightValue = UInt64(maxBlockHeight), String(heightValue) == maxBlockHeight else { throw PennyError.invalidResponse("maxBlockHeight") }
         return try DelegateAction(
@@ -132,6 +177,13 @@ public struct Approval: Equatable, Sendable {
         case .grantBot: verb = "Approve"
         }
         return "\(verb) \(amountDisplay) · \(title)"
+    }
+
+    /// The pay_agent plan this approval carries, parsed strict again so no view reads an
+    /// unchecked plan object.
+    public var payAgentFields: PayAgentFields? {
+        guard kind == .payAgent else { return nil }
+        return try? Validate.payAgentPlan(plan)
     }
 }
 
@@ -174,6 +226,55 @@ enum Validate {
 
     static func approvalId(_ s: String) -> Bool { ulid(s, prefix: "apr_") }
     static func userId(_ s: String) -> Bool { ulid(s, prefix: "usr_") }
+
+    /// Concordium account addresses: base58, 48 to 56 characters. Mirrors ACCOUNT_RE in
+    /// apps/engine/src/concordium/intents.ts; apps/engine/test/pay-agent-drift.test.ts pins
+    /// the alphabet and length against the engine's own check.
+    static let concordiumBase58 = Set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8)
+    static let concordiumLength = 48...56
+
+    static func isConcordiumAccount(_ s: String) -> Bool {
+        concordiumLength.contains(s.utf8.count) && s.utf8.allSatisfy { concordiumBase58.contains($0) }
+    }
+
+    /// The plan a pay_agent card carries, read strict: every level rejects unknown keys, the kind
+    /// is pay_agent, the payee is a Concordium account, the amount is positive atomic CCD and both
+    /// timestamps parse. Mirrors PayAgentPlan in apps/engine/src/x402/plan.ts.
+    static func payAgentPlan(_ json: JSONValue) throws -> PayAgentFields {
+        let o = try StrictObject(json, context: "plan",
+                                 allowed: ["kind", "url", "payee", "amountAtomic", "asset", "network", "badge", "expiresAt"])
+        guard try o.string("kind") == "pay_agent" else { throw PennyError.invalidResponse("plan.kind") }
+
+        let url = try o.string("url", maxLength: 1000)
+        guard let parsedURL = URL(string: url), parsedURL.scheme == "https", parsedURL.host?.isEmpty == false else {
+            throw PennyError.invalidResponse("plan.url")
+        }
+
+        let payee = try o.string("payee", maxLength: 80)
+        guard isConcordiumAccount(payee) else { throw PennyError.invalidResponse("plan.payee") }
+
+        // ^[1-9]\d{0,19}$: positive, at most 20 digits, no leading zero.
+        let amountAtomic = try o.string("amountAtomic", maxLength: 20)
+        guard u64(amountAtomic), !amountAtomic.hasPrefix("0") else { throw PennyError.invalidResponse("plan.amountAtomic") }
+
+        guard try o.string("asset") == "CCD" else { throw PennyError.invalidResponse("plan.asset") }
+        let network = try o.string("network", maxLength: 40)
+        guard network.utf8.count >= 2 else { throw PennyError.invalidResponse("plan.network") }
+
+        guard let badgeJSON = o.fields["badge"] else { throw PennyError.invalidResponse("plan.badge") }
+        let b = try StrictObject(badgeJSON, context: "plan.badge", allowed: ["agent", "badge", "checkedAt"])
+        let agent = try b.string("agent", maxLength: 80)
+        let badge = try b.string("badge", maxLength: 80)
+        guard !agent.isEmpty, !badge.isEmpty else { throw PennyError.invalidResponse("plan.badge") }
+        guard let checkedAt = date(try b.string("checkedAt")) else { throw PennyError.invalidResponse("plan.badge.checkedAt") }
+
+        guard let expiresAt = date(try o.string("expiresAt")) else { throw PennyError.invalidResponse("plan.expiresAt") }
+
+        return PayAgentFields(kind: "pay_agent", url: url, payee: payee, amountAtomic: amountAtomic, asset: "CCD",
+                              network: network,
+                              badge: PayAgentFields.Badge(agent: agent, badge: badge, checkedAt: checkedAt),
+                              expiresAt: expiresAt)
+    }
 
     static func u64(_ s: String) -> Bool {
         guard let v = UInt64(s) else { return false }
@@ -259,7 +360,17 @@ extension Approval {
 
         let signerId = try o.string("signerId")
         let receiverId = try o.string("receiverId")
-        guard NearAccountID.isValid(signerId), NearAccountID.isValid(receiverId) else { throw PennyError.invalidResponse("approval account ids") }
+        guard let planJSON = o.fields["plan"] else { throw PennyError.invalidResponse("approval.plan") }
+        guard NearAccountID.isValid(signerId) else { throw PennyError.invalidResponse("approval.signerId") }
+        if kind == .payAgent {
+            // A pay_agent approval credits a Concordium account, never a NEAR one, and the
+            // receiver has to be the plan's payee: the sheet and the signature then name
+            // the same account the plan pays.
+            let paying = try Validate.payAgentPlan(planJSON)
+            guard receiverId == paying.payee else { throw PennyError.invalidResponse("approval.payee") }
+        } else {
+            guard NearAccountID.isValid(receiverId) else { throw PennyError.invalidResponse("approval.receiverId") }
+        }
 
         let actionsJSON = try o.array("actions")
         guard (kind.isPlanSigned ? 0 : 1)...8 ~= actionsJSON.count else { throw PennyError.invalidResponse("approval.actions") }
@@ -275,7 +386,6 @@ extension Approval {
         guard Validate.base64URL(planHash, length: 43) else { throw PennyError.invalidResponse("approval.planHash") }
         // Never trust the engine's hash: recompute it on-device from the
         // exact plan + actions we were sent, before Face ID ever signs.
-        guard let planJSON = o.fields["plan"] else { throw PennyError.invalidResponse("approval.plan") }
         let recomputed = CanonicalJSON.sha256Base64URL(.object(["plan": planJSON, "actions": .array(actionsJSON)]))
         guard recomputed == planHash else { throw PennyError.invalidResponse("approval.planHashMismatch") }
 

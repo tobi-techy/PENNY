@@ -14,9 +14,11 @@ import {
   fromMicros,
   type GrantBotPlan,
   type IntentPlan,
+  isPlanSignedKind,
   type MoneyPlan,
   type NearAction,
   type PasskeyApproveBody,
+  PayAgentWirePlan,
   passkeyChallengeFor,
   planAmount,
   planApprovalMessage,
@@ -1384,6 +1386,15 @@ export class ApprovalService {
   }): Promise<CreateResult> {
     const { userId, plan } = input;
     if (await this.isFrozen(userId)) return { decision: 'block', reasons: [FROZEN_TEXT] };
+    // The plan the phone is asked to sign has to parse as a wire plan itself: an amount above
+    // u64 or a url the phone refuses should stop the card from being drawn at all, not fail
+    // after Face ID. Same schema the phone and the card page hold.
+    if (!PayAgentWirePlan.safeParse(plan).success) {
+      return {
+        decision: 'block',
+        reasons: ['That quote is not payable on this phone. Ask me for a fresh one.'],
+      };
+    }
     const user = await this.d.users.byId(userId);
     const device = user ? await this.d.users.activeDevice(userId) : null;
     if (!user?.accountId || !device) return this.needsSetup(userId, input.space);
@@ -2100,10 +2111,7 @@ export class ApprovalService {
     row: ApprovalRow,
     body: { signedDelegateAction: string } | { planSignature: string },
   ): Promise<{ status: string }> {
-    return row.kind === 'create_bot' ||
-      row.kind === 'write' ||
-      row.kind === 'grant_bot' ||
-      row.kind === 'pay_agent'
+    return isPlanSignedKind(row.kind)
       ? this.submitPlanSigned(row, body)
       : this.submitMoney(row, body);
   }

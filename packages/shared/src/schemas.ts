@@ -16,6 +16,23 @@ export const NearAccountId = z
   .regex(NEAR_ACCOUNT_RE, 'not a valid NEAR account id');
 export type NearAccountId = z.infer<typeof NearAccountId>;
 
+/**
+ * Concordium account addresses: base58, 48 to 56 characters. Mirrors ACCOUNT_RE and
+ * isAccountAddress() in apps/engine/src/concordium/intents.ts, and Validate.isConcordiumAccount
+ * in ios/PennyKit/Sources/PennyCore/Approval.swift; apps/engine/test/pay-agent-drift.test.ts
+ * pins all three.
+ */
+const CONCORDIUM_ACCOUNT_RE = /^[1-9A-HJ-NP-Za-km-z]{48,56}$/;
+export const ConcordiumAccountId = z
+  .string()
+  .min(48)
+  .max(56)
+  .regex(CONCORDIUM_ACCOUNT_RE, 'not a Concordium account address');
+export type ConcordiumAccountId = z.infer<typeof ConcordiumAccountId>;
+export function isConcordiumAccountId(s: string): boolean {
+  return CONCORDIUM_ACCOUNT_RE.test(s);
+}
+
 /** u64 / u128 as decimal strings, no leading zeros (except "0"). */
 export const U64String = z
   .string()
@@ -284,6 +301,18 @@ export const ApprovalKind = z.enum([
 export type ApprovalKind = z.infer<typeof ApprovalKind>;
 
 /**
+ * Kinds whose approval the enrolled device signs over the plan message
+ * (penny-approval:v1:<id>:<planHash>) instead of a NEP-366 delegate action: they carry no NEAR
+ * actions, because the plan is the whole instruction. Swift mirrors this list in
+ * ApprovalKind.isPlanSigned, and apps/engine/test/pay-agent-drift.test.ts pins the two.
+ */
+export const PLAN_SIGNED_KINDS = ['create_bot', 'write', 'grant_bot', 'pay_agent'] as const;
+export type PlanSignedKind = (typeof PLAN_SIGNED_KINDS)[number];
+export function isPlanSignedKind(kind: string): kind is PlanSignedKind {
+  return (PLAN_SIGNED_KINDS as readonly string[]).includes(kind);
+}
+
+/**
  * Message the device signs (ed25519, enrolled key) for approvals that carry no
  * NEAR actions, e.g. create_bot. PROPOSED contract addition (v0.1 doc has none).
  */
@@ -312,18 +341,60 @@ export function historyRequestMessage(accountId: string, timestampSec: number): 
   return `penny-history:v1:${accountId}:${timestampSec}`;
 }
 
+/** https with a host: the phone refuses to pay anything else, so the engine must not draw it. */
+function isHttpsUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The pay_agent plan as it crosses the wire: a press pays a Concordium account in atomic CCD, so
+ * the plan is not a NEAR IntentPlan and carries no actions. Mirrors PayAgentPlan in
+ * apps/engine/src/x402/plan.ts (the engine re-reads the payee's badge at press time, before the
+ * payer starts). Strict at every level, and as strict as the phone: an https url, a Concordium
+ * payee and a positive amount within u64, so createPayApproval never draws a card the phone
+ * would refuse to sign. apps/engine/test/pay-agent-drift.test.ts pins the two.
+ */
+export const PayAgentWirePlan = z
+  .object({
+    kind: z.literal('pay_agent'),
+    url: z.string().url().max(1000).refine(isHttpsUrl, 'must be an https url'),
+    payee: ConcordiumAccountId,
+    amountAtomic: U64String.refine(
+      (s) => s !== '0',
+      'must be a positive whole amount of atomic CCD',
+    ),
+    asset: z.literal('CCD'),
+    network: z.string().min(2).max(40),
+    badge: z
+      .object({
+        agent: z.string().min(1).max(80),
+        badge: z.string().min(1).max(80),
+        checkedAt: z.iso.datetime(),
+      })
+      .strict(),
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+export type PayAgentWirePlan = z.infer<typeof PayAgentWirePlan>;
+
 export const Approval = z
   .object({
     id: ApprovalId,
     userId: UserId,
     kind: ApprovalKind,
     /** The exact plan that was hashed. Devices recompute planHash from this. */
-    plan: IntentPlan,
+    plan: z.union([IntentPlan, PayAgentWirePlan]),
     title: z.string().min(1).max(80),
     amountDisplay: z.string().min(1).max(40),
     facts: z.array(Fact).max(8),
     signerId: NearAccountId,
-    receiverId: NearAccountId,
+    /** The credit side: a NEAR account for money plans, the plan's payee for pay_agent. */
+    receiverId: z.union([NearAccountId, ConcordiumAccountId]),
     actions: z.array(NearAction).max(8),
     nonce: U64String,
     maxBlockHeight: U64String,
@@ -332,17 +403,50 @@ export const Approval = z
     planHash: Base64Url.length(43),
   })
   .strict()
-  .refine(
-    (a) =>
-      a.kind === 'create_bot' || a.kind === 'write' || a.kind === 'grant_bot'
-        ? a.actions.length === 0
-        : a.actions.length >= 1,
-    {
-      message:
-        'money approvals need at least one action; create_bot, write and grant_bot approvals carry none',
-      path: ['actions'],
-    },
-  );
+  .superRefine((a, ctx) => {
+    if (a.kind === 'pay_agent') {
+      // One rule the whole pay path rests on: the account the sheet and the signature name is
+      // the account the plan pays, and nothing else moves in the same press.
+      if (a.plan.kind !== 'pay_agent') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['plan'],
+          message: 'a pay_agent approval carries a pay_agent plan',
+        });
+        return;
+      }
+      if (a.receiverId !== a.plan.payee) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['receiverId'],
+          message: 'a pay_agent approval pays its plan payee',
+        });
+      }
+      if (a.actions.length !== 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['actions'],
+          message: 'a pay_agent approval carries no NEAR actions',
+        });
+      }
+      return;
+    }
+    if (a.plan.kind === 'pay_agent') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['plan'],
+        message: 'only a pay_agent approval carries a pay_agent plan',
+      });
+    }
+    const wantEmpty = isPlanSignedKind(a.kind);
+    if (wantEmpty ? a.actions.length !== 0 : a.actions.length < 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['actions'],
+        message: `money approvals need at least one action; ${PLAN_SIGNED_KINDS.join(', ')} approvals carry none`,
+      });
+    }
+  });
 export type Approval = z.infer<typeof Approval>;
 
 // ---------- Engine HTTP API bodies ----------
