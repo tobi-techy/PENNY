@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **built, and it settles.** The badged payer has made sixteen payments to Guard's registry wallet on Concordium testnet as of 3 Dec 2026 — every one a 0.5 CCD transfer with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator — by two paths: `pay.mjs` called directly, and the engine's approve press. Five of those sixteen are cited below by hash, because five have a run record behind them; the other eleven are counted from the account and not claimed as individual runs. The account count of fourteen held through block 51428271 on 29 Nov; `mainPress` at 51430221 and `rehearsalPress` at 51617043 are the two since, and each carries its own receipt. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
+Status: **built, and it settles.** The badged payer pays Guard's registry wallet on Concordium testnet in 0.5 CCD transfers, each with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator, by two paths: `pay.mjs` called directly, and the engine's approve press. Five of those transfers are cited below by hash, because each has a run record behind it; any transfer without a record is counted from the account when the account is read, and that count is dated with the read rather than stated as a fixed total. `docs/x402-settlement-evidence.json` names four press records — `guardPress`, `mergedPress`, `mainPress` and `rehearsalPress` — and each carries its own receipt. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
@@ -12,7 +12,7 @@ Penny currently has two of those three, deeply. Identity is four live badges. Th
 
 That strategic split was deliberate and is still right for the product. Face ID and NEP-366 delegate actions are what make Penny non-custodial, and no hackathon is a good reason to rebuild a working settlement rail. But the split leaves a visible hole against the stated rubric, and x402 appears in the brief three separate times, including as a core requirement: *"pay and get paid on its own."*
 
-This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: sixteen settled payments and one refused buyer, read from chain state.
+This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: settled payments, five of them cited by hash, and one refused buyer, read from chain state.
 
 ## What actually exists
 
@@ -157,14 +157,15 @@ Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https:
 
 The sponsor and the payer are two **accounts** of one identity, so they are not two parties. What is separate is the seller: `payTo` is whatever the registry says Guard's `agentWallet` is, and this state directory holds no key for it.
 
-### What is proven: two paths, sixteen settlements
+### What is proven: two paths, settled transfers
 
 Settlement is not blocked, and it does not rest on one run. The payer account `4NmiXhD…` shows
-sixteen finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
+five finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
 `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, at block heights 51417859 through 51617043,
 between 19:32 on 28 Nov and 10:20 on 3 Dec 2026, and in every one the sender's cost was `0` and a
-sponsor paid the network fee. They arrived by two paths. Five of them are cited here, because five
-have a run record behind them:
+sponsor paid the network fee. They arrived by two paths. These five are cited here by hash, because
+each has a run record behind it; the account holds more transfers than that, and their number is
+whatever the account shows when it is read:
 
 | Path | Transaction | What drove it |
 | --- | --- | --- |
@@ -390,7 +391,7 @@ so a fresh state directory never inherits a previous proof's sponsor.
 one press record under that key at the top level of `docs/x402-settlement-evidence.json`
 and re-reads the chain for it. It never pays, so the press is recorded whenever it
 actually happened. The key must match `/^[a-z][A-Za-z]*Press$/` (`rehearsalPress`,
-`filmedPress`), the recorder refuses a key that already records a transaction — a second
+`filmingPress`), the recorder refuses a key that already records a transaction — a second
 press goes under a new key, never over an old record — and it refuses to write anything
 unless all of its checks hold.
 
