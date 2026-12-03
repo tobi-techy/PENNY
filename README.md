@@ -66,10 +66,11 @@ Command 2's `token_id` comes back as `1169` and `status` as `Active`, with fourt
 - `services/x402/test/fee-cap.mjs` — an estimate above `PENNY_X402_MAX_FEE_ENERGY`, or a spent budget, is refused before anything is signed.
 - `services/x402/test/age-proof.mjs` — the challenge is single-use, the row only stands while verified and unexpired, and a refusal never walks back to verified.
 - `apps/engine/test/x402-payer.test.ts` — the payer spends nothing unless a settled payment comes back, a moved payee before the signature is a refusal, and a payment signed before the request failed is `unknown`, not `refused`.
+- `apps/engine/test/pay-agent-drift.test.ts` — it reads the Swift off disk and holds each `ApprovalKind` raw value to the engine's, both `faceIDReason` switches to each other, the plan-signed four (`PLAN_SIGNED_KINDS`) to the phone's set, the base58 alphabet over all 58 characters, and the two engine lines that are the fix. It proves the two sides say the same thing, not that the Swift compiles.
 - `apps/engine/test/concordium-trust.test.ts`, `services/x402/test/badge.test.mjs` — the registry reads and the badge verdicts.
 - `packages/shared/test/schemas.test.ts` — canonical JSON and `planHash`, the bytes the registry hashes and the device signs.
 
-The whole suite is 889 tests across 68 files: **888 pass, 1 skip, 0 fail** (the skip is the check that reaches the live registry, which the three commands above do instead).
+The whole suite, as measured on `main` at `18ef0d9` on 3 Dec 2026, is 889 tests across 68 files: **888 pass, 1 skip, 0 fail** (the skip is the check that reaches the live registry, which the three commands above do instead). The five PRs this file describes add their own tests on top; that is the number measured, not a projection.
 
 **Where to read it**
 
@@ -165,7 +166,7 @@ Testnet only for now (`NEAR_NETWORK=testnet`, and Concordium testnet for the age
 
 ## What is unproven
 
-- **The phone's half of the over-18 proof has never compiled.** `ios/PennyKit/Sources/PennyCore/AgeProof.swift` holds the two signed messages, the challenge parse and the presentation validator; there is no Swift toolchain on the machine this was built on, so it has not been built or run, and the Face ID sheet over a real quote has not been seen. The server half is tested; the device half is written, not proven.
+- **The phone's half of the over-18 proof has never compiled.** `ios/PennyKit/Sources/PennyCore/AgeProof.swift` holds the two signed messages, the challenge parse and the presentation validator; there is no Swift toolchain on the machine this was built on, so it has not been built or run, and the Face ID sheet over a real quote has not been seen. The server half is tested. The device half is written and its source text is pinned by `apps/engine/test/pay-agent-drift.test.ts`, but nothing here has compiled or run it.
 - **The public seller has no hosted instance.** The code path, the fee ceiling and the refusal are tested and the settlement evidence is on chain, but the runbook's host is still a placeholder, so nothing answers at a public URL for the seller today.
 - **Concordium is testnet only here, and stays that way for now.** CCD on testnet is the paid asset. The buyer refuses on mainnet by name; the seller takes its CAIP-2 network from `NETWORK` and has never run on mainnet; and either way one payment is bounded by `X402_MAX_CCD`.
 - **The payer, the sponsor and the payee are three accounts of one operator's identity, not independent parties.** They are separate accounts on chain with separate keys, and the accounting is real, but no second person participated.
