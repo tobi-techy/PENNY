@@ -484,6 +484,46 @@ than sponsoring on trust (`published_terms_unavailable`).
 
 `settle-evidence.mjs` exits non-zero unless every check holds: the payer debited by exactly the price, the payee credited by exactly the price, the payer's on-chain cost `0`, the sponsor's charge matching its balance change, the payer neither payee nor sponsor, settlement true, the refusal a 403, and the refusal moving nothing.
 
+### Hosting it: one https host, two upstreams
+
+Both halves have to be reachable from outside our machine for a judge to see the
+402 and the 403 without us running anything. `docs/DEPLOY.md` is the runbook; this
+is what the shape is and why.
+
+One image serves the seller and the facilitator (`services/x402/Dockerfile`), and
+one Caddy proxy puts both behind a single host: `/guard/review`, `/health` and
+`/badge` to the seller, `/facilitator/*` to the facilitator with the prefix
+stripped. Only the proxy publishes ports; neither Node process does.
+
+The public URL is a setting because the seller cannot infer it. Behind the proxy
+`@hono/node-server` sees `http://localhost:4020`, so the 402 would advertise an
+address no buyer can open. `PENNY_X402_PUBLIC_URL` names the real one, and
+`readPublicUrl` in `services/x402/src/quote.mjs` refuses a value that is not an
+absolute https URL or that carries a query or fragment: the seller exits at boot
+rather than quote a URL it cannot stand behind. For the same reason the
+facilitator's `PENNY_X402_SELLER_URL` is the public address in the hosted pair,
+not the compose service name.
+
+That URL is what the check script reads back. Against the local proxy with the
+public URL set it named `https://x402.example.dev/guard/review` in both `/health`
+and the 402, and the accepting terms matched health field for field. Set
+`PENNY_X402_PUBLIC_URL` on the host and run
+`node scripts/check-x402-public.mjs https://x402.example.dev` from anywhere that
+can reach it.
+
+The facilitator enforces a fee bound the seller's price does not imply, and
+publishes it on `/health`: `maxEnergyPerSettlement` (default 2000 NRG, ≈16.9 CCD
+at the recorded rate) and a window budget of 20,000 NRG/hour (≈169 CCD/hour). The
+unit is energy, so refusing an over-budget settlement never needs a CCD rate; the
+CCD figures are derived from the one recorded settle and are a ceiling, not a
+measurement (see "What is still narrower than a reader might assume").
+
+What was not proven from this machine: the facilitator booting (it needs the
+sponsor seed and testnet gRPC, neither reachable here) and therefore anything
+behind `/verify` and `/settle` on the public host. The seller half, the proxy
+routing and the 403 were proven against the real image; `docs/DEPLOY.md` splits
+proven from unproven line by line.
+
 ### In the conversation: `quote_agent_service`
 
 Penny can read a peer agent's price during a conversation. `apps/engine/src/brain/x402.ts` does the real 402 handshake and stops there, so the tool is `risk: 'read'` and safe on any turn. It is gated by `X402_QUOTE` (default `off`) with `X402_SERVICE_URL`, and offered to Penny only.

@@ -1,0 +1,116 @@
+# The public x402 pair, behind one TLS host: Guard's seller, Penny's facilitator,
+# and the proxy that gives both a stable https address.
+#
+# The engine is not here. It already runs at
+# https://penny-tobi-omotade-2cd167ac.atlasflow.dev and needs only three settings
+# pointed at this stack (CONCORDIUM_VERIFY=on, X402_QUOTE=on,
+# X402_SERVICE_URL=https://<host>/guard/review); docs/DEPLOY.md has the runbook.
+#
+#   docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --build
+#
+# Seller and facilitator share one image and differ by command, because they share
+# every dependency and the same registry config (services/x402/Dockerfile).
+name: penny-x402
+
+x-x402: &x402-base
+  image: penny-x402:local
+  build:
+    context: ../services/x402
+  restart: unless-stopped
+  # Neither process writes to disk: everything they read is the mounted config,
+  # and /tmp is all they need.
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-x402-env: &x402-env
+  PENNY_X402_NETWORK: ${PENNY_X402_NETWORK:-testnet}
+  PENNY_X402_GRPC: ${PENNY_X402_GRPC:-}
+  PENNY_X402_LOG_LEVEL: ${PENNY_X402_LOG_LEVEL:-info}
+
+services:
+  seller:
+    <<: *x402-base
+    environment:
+      <<: *x402-env
+      PENNY_X402_FACILITATOR_URL: http://facilitator:4021
+      # The address a buyer on the far side of the proxy can open. Without it the
+      # 402 names the proxy's upstream (http://localhost:4020/guard/review).
+      PENNY_X402_PUBLIC_URL: ${PENNY_X402_PUBLIC_URL:?set PENNY_X402_PUBLIC_URL in the env file}
+      PENNY_X402_PRICE: ${PENNY_X402_PRICE:-500000}
+      PENNY_X402_PAY_TO: ${PENNY_X402_PAY_TO:-}
+    volumes:
+      - ../config:/config:ro
+    expose:
+      - "4020"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4020/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  facilitator:
+    <<: *x402-base
+    command: ["node", "--dns-result-order=ipv4first", "src/facilitator.mjs"]
+    environment:
+      <<: *x402-env
+      # Sponsorship is decided against the terms the seller actually published,
+      # read over the compose network rather than from the caller's body.
+      PENNY_X402_SELLER_URL: http://seller:4020/guard/review
+      PENNY_X402_SPONSOR: ${PENNY_X402_SPONSOR:?set PENNY_X402_SPONSOR in the env file}
+      PENNY_X402_PAYER_CREDENTIAL: ${PENNY_X402_PAYER_CREDENTIAL:-0}
+      # The fee bound: per settlement, per window, and the window itself.
+      PENNY_X402_MAX_FEE_ENERGY: ${PENNY_X402_MAX_FEE_ENERGY:-2000}
+      PENNY_X402_FEE_BUDGET_ENERGY: ${PENNY_X402_FEE_BUDGET_ENERGY:-20000}
+      PENNY_X402_FEE_WINDOW_MS: ${PENNY_X402_FEE_WINDOW_MS:-3600000}
+      PENNY_CONCORDIUM_SEED: /run/secrets/concordium-seed.txt
+    volumes:
+      - ../config:/config:ro
+      # The one credential this deploy needs, mounted read-only and never baked
+      # into an image or a commit (CREW.md: no key material anywhere but here).
+      - ${PENNY_X402_SEED_FILE:?set PENNY_X402_SEED_FILE in the env file}:/run/secrets/concordium-seed.txt:ro
+    expose:
+      - "4021"
+    depends_on:
+      seller:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4021/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      X402_HOST: ${PENNY_X402_HOST:?set PENNY_X402_HOST in the env file}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - seller
+      - facilitator
+
+volumes:
+  caddy_data:
+  caddy_config:
