@@ -228,7 +228,7 @@ On both networks the bill card shows `$5.00 in USDC`; on testnet that token is t
 
 ## Safety defaults
 
-- `DRY_RUN=1` until someone explicitly says go. Live relay needs `PENNY_ENV=mainnet` **and** `DRY_RUN=0` **and** a relayer key; the env schema fails closed. Paying another agent refuses on mainnet by name, and needs `X402_MAX_CCD` set to a positive amount.
+- `DRY_RUN=1` until someone explicitly says go. Live relay needs `PENNY_ENV=mainnet` **and** `DRY_RUN=0` **and** a relayer key; the env schema fails closed. The payer refuses to pay another agent on mainnet by name (`apps/engine/src/x402/payer.ts`), and needs `X402_MAX_CCD` set to a positive amount.
 - No user keys on the server. Ever.
 - Mood never overrides money rules.
 - `NEARAI_ATTESTATION=enforce` in `.env.example` (code default `off`). `enforce` needs `NEARAI_API_KEY` and blocks money and mail turns unless NEAR AI's TEE attestation and the response signature verify.
