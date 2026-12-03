@@ -177,5 +177,8 @@ export async function quoteService(
 // d46d701a..., from `services/x402` paying the endpoint directly; 2f264730...,
 // from that press; 34f9dbaf..., the press from the merged tree; and e5f859e6...,
 // the press from `main`. All four are cited in docs/CONCORDIUM-AGENT-PAYMENTS.md
-// and docs/x402-settlement-evidence.json, and all four settled with the fee paid
-// by a sponsor distinct from payer and payee.
+// and docs/x402-settlement-evidence.json under `settlement`, `guardPress`,
+// `mergedPress` and `mainPress`, and all four settled with the fee paid by a
+// sponsor distinct from payer and payee. The file holds a fifth record with #45,
+// `rehearsalPress` (35efb1a5..., block 51617043): the seventeenth transfer, a
+// rehearsal of the filmed beat, cited nowhere.

@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **built, and it settles.** The badged payer has made seventeen payments to Guard's registry wallet on Concordium testnet as of 3 December 2026 — every one a 0.5 CCD transfer with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator — by two paths: `pay.mjs` called directly, and the engine's approve press. Four of those seventeen are cited below by hash, because four have a run record behind them; the other thirteen are counted from the account and not claimed as individual runs, and the count grows with every press, so it is dated to the moment it was read. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
+Status: **built, and it settles.** The badged payer has made seventeen payments to Guard's registry wallet on Concordium testnet as of 3 December 2026 — every one a 0.5 CCD transfer with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator — by two paths: `pay.mjs` called directly, and the engine's approve press. Four of those seventeen are cited below by hash, because four have a run record behind them; the other thirteen are counted from the account and not claimed as individual runs, and the count grows with every press, so it is dated to the moment it was read. Four is a record count, not a chain count: `docs/x402-settlement-evidence.json` holds four records today — `settlement`, `guardPress`, `mergedPress`, `mainPress` — and #45 adds a fifth, `rehearsalPress`, the seventeenth transfer, settled in block `51617043` ([`35efb1a5…`](https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c)) as a rehearsal of the filmed beat rather than a citation of its own, so a reader who opens that file finds a hash this page does not cite. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
@@ -157,7 +157,7 @@ Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https:
 
 The sponsor and the payer are two **accounts** of one identity, so they are not two parties. What is separate is the seller: `payTo` is whatever the registry says Guard's `agentWallet` is, and this state directory holds no key for it.
 
-### What is proven: two paths, seventeen settlements
+### What is proven: four recorded settlements, seventeen transfers from the account
 
 Settlement is not blocked, and it does not rest on one run. The payer account `4NmiXhD…` shows
 seventeen finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
@@ -190,7 +190,8 @@ from a checkout with the payer seed and the funded credential. `mergedPress` and
 that carry the payer-account check, so credential 1 is accepted there rather than refused
 at boot, which is what the first press needed. `mainPress` is the one whose tree is `main`
 itself; the presses after it, in blocks `51616925` and `51617043` on 3 December, are
-counted from the account and have no run record here yet.
+counted from the account; #45 records the second as `rehearsalPress`, a rehearsal of the
+filmed beat, and leaves the first, `910da70c…`, without a record of its own.
 
 `2f264730…` proves the press route reaches settlement; it has no balance table of its
 own, so the measured movement comes from the `pay.mjs` run. There,
