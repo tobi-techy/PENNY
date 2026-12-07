@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ConcordiumClient } from '@penny/concordium';
-import { planApprovalMessage } from '@penny/shared';
+import { AGE_FLOOR, AGE_MIN, ageChallengeMessage, ageVerifyMessage, planApprovalMessage } from '@penny/shared';
+import { sql } from 'drizzle-orm';
 import type { ServiceQuote } from '../src/brain/x402.ts';
 import { isAccountAddress, trustAsk } from '../src/concordium/intents.ts';
 import { TrustSurface } from '../src/concordium/trust.ts';
@@ -9,7 +10,8 @@ import { handleInbound } from '../src/inbound.ts';
 import { sha256Hex } from '../src/lib/crypto.ts';
 import { createLogger } from '../src/lib/logger.ts';
 import type { PassportDeps } from '../src/passport/routes.ts';
-import type { PayAgent, PayOutcome } from '../src/x402/payer.ts';
+import { AgeVerifier } from '../src/x402/age.ts';
+import type { PayAgent, PayOutcome, SpawnFn } from '../src/x402/payer.ts';
 import { evaluatePayAgent, PAY_PLAN_TTL_MS, PayAgentPlan } from '../src/x402/plan.ts';
 import {
   deviceKeys,
@@ -26,6 +28,15 @@ const OWNER = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
 const PENNY_BADGE = 'JyP9Wd81dn3JwiAs6agks';
 const SERVICE = 'https://guard.test/guard/review?topic=acme-ltd';
 const TX = 'd'.repeat(64);
+
+/** A standing age proof that has not run out at the moment the plan tests press. */
+const AGE_OK = new Date('2027-01-01T00:00:00Z');
+/** A challenge's bound, the first of January `minAge` years back. */
+const AGE_UPPER = '20080101';
+/** The credential the fake age child verifies for. */
+const AGE_DID = `did:ccd:testnet:cred:${'ab'.repeat(48)}`;
+/** The account the fake age child says the credential belongs to. */
+const AGE_ACCOUNT = '4jyiF5HCKtADp9AgUdbEb4rNtqFTp3UvkJ4asxTkgzvSSVcsCr';
 
 /** Words that must never reach a person. Card copy and replies are read, not parsed. */
 const PLAIN = /\b(transactions?|signature|nonce|gas|relayer|ed25519)\b/i;
@@ -196,6 +207,9 @@ beforeAll(async () => {
     },
   });
   u = await enrolledUser(t);
+  // Paying another agent is what a proof of age unlocks, and these cards pay:
+  // without a standing proof every press below would refuse at the gate.
+  await proveAge(u.userId);
 }, 120_000);
 
 afterAll(async () => {
@@ -208,6 +222,38 @@ const press = (token: string, buttonId: string) =>
     headers: { 'content-type': 'application/json', 'idempotency-key': idemKey() },
     body: JSON.stringify({ buttonId }),
   });
+
+/**
+ * Give this user a standing proof of age the way the routes do: a challenge this
+ * build minted, claimed once, and verified. Nothing here fabricates a badge: the
+ * row is what a real verification leaves behind, and the gate reads it.
+ */
+async function proveAge(
+  userId: string,
+  validUntil = new Date('2027-01-01T00:00:00Z'),
+): Promise<void> {
+  const ageProofs = t.engine.repos.ageProofs;
+  const challenge = 'c'.repeat(64);
+  const now = new Date('2026-11-05T18:59:00Z');
+  await ageProofs.issue({
+    userId,
+    did: AGE_DID,
+    challenge,
+    upper: AGE_UPPER,
+    minAge: AGE_MIN,
+    expiresAt: new Date('2026-11-05T19:09:00Z'),
+  });
+  if (!(await ageProofs.claim({ userId, challenge, now }))) {
+    throw new Error('the challenge could not be claimed');
+  }
+  await ageProofs.markVerified({
+    challenge,
+    account: AGE_ACCOUNT,
+    range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+    validUntil,
+    now,
+  });
+}
 
 /** The newest card's token, from a live card bubble or a link card text. */
 function lastToken(): string {
@@ -1127,7 +1173,13 @@ describe('a pay plan says exactly what it pays', () => {
       checkedAt: new Date('2026-11-05T19:00:00Z'),
     };
     const at = new Date('2026-11-05T19:05:00Z');
-    const blocked = evaluatePayAgent({ plan: plan(), badge, now: at, ceilingAtomic: '1000000' });
+    const blocked = evaluatePayAgent({
+      plan: plan(),
+      badge,
+      now: at,
+      ceilingAtomic: '1000000',
+      age: { validUntil: AGE_OK },
+    });
     expect(blocked.decision).toBe('block');
     expect(blocked.reasons.join(' ')).toContain('the registry rejects its badge');
 
@@ -1136,6 +1188,7 @@ describe('a pay plan says exactly what it pays', () => {
       badge: { ...badge, state: 'valid', why: 'its badge is valid on chain', validCount: 1 },
       now: at,
       ceilingAtomic: '1000000',
+      age: { validUntil: AGE_OK },
     });
     expect(allowed).toEqual({ decision: 'allow', reasons: [], retryable: false });
   });
@@ -1152,7 +1205,7 @@ describe('a pay plan says exactly what it pays', () => {
       total: 0,
       checkedAt: new Date('2026-11-05T19:04:00Z'),
     };
-    const outage = evaluatePayAgent({ plan: plan(), badge, now: at });
+    const outage = evaluatePayAgent({ plan: plan(), badge, now: at, age: { validUntil: AGE_OK } });
     expect(outage.decision).toBe('block');
     expect(outage.reasons.join(' ')).toContain('the registry did not answer');
     // The one state that clears itself: the person can press the same card again.
@@ -1162,6 +1215,7 @@ describe('a pay plan says exactly what it pays', () => {
       plan: plan(),
       badge: { ...badge, state: 'invalid', why: 'its badge is not valid now' },
       now: at,
+      age: { validUntil: AGE_OK },
     });
     expect(revoked.decision).toBe('block');
     expect(revoked.retryable).toBe(false);
@@ -1170,6 +1224,7 @@ describe('a pay plan says exactly what it pays', () => {
       plan: plan(),
       badge: { ...badge, state: 'valid', why: 'its badge is valid on chain' },
       now: new Date(new Date(plan().expiresAt).getTime() + 1),
+      age: { validUntil: AGE_OK },
     });
     expect(stale.reasons.join(' ')).toContain('too old to pay');
     expect(stale.retryable).toBe(false);
@@ -1187,7 +1242,13 @@ describe('a pay plan says exactly what it pays', () => {
       checkedAt: new Date('2026-11-05T19:00:00Z'),
     };
     const at = new Date('2026-11-05T19:05:00Z');
-    const base = { plan: plan(), badge: valid, now: at, ceilingAtomic: '1000000' };
+    const base = {
+      plan: plan(),
+      badge: valid,
+      now: at,
+      ceilingAtomic: '1000000',
+      age: { validUntil: AGE_OK },
+    };
     expect(evaluatePayAgent({ ...base, sellerPayee: OWNER })).toEqual({
       decision: 'allow',
       reasons: [],
@@ -1210,5 +1271,322 @@ describe('a pay plan says exactly what it pays', () => {
     // that moved; only the moved payee is final.
     expect(unreachable.retryable).toBe(true);
     expect(moved.retryable).toBe(false);
+  });
+});
+
+describe('only a proof of age that still stands lets a payment out', () => {
+  // The press tests below share the file's payer fake, and the tests before them
+  // leave it holding a refusal. A standing proof should reach a payer that pays.
+  beforeEach(() => {
+    liveVerdict = 'verified';
+    payResult = {
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+  });
+
+  const aValidBadge = {
+    payee: OWNER,
+    state: 'valid' as const,
+    why: 'its badge is valid on chain',
+    agent: { name: 'Penny', badge: PENNY_BADGE },
+    badge: PENNY_BADGE,
+    validCount: 1,
+    total: 1,
+    checkedAt: new Date('2026-11-05T19:00:00Z'),
+  };
+  const at = new Date('2026-11-05T19:05:00Z');
+  const base = {
+    plan: plan(),
+    badge: aValidBadge,
+    now: at,
+    ceilingAtomic: '1000000',
+  };
+
+  test('no proof at all is a refusal that asks for the proof and can be retried', () => {
+    const v = evaluatePayAgent({ ...base, age: { validUntil: null } });
+    expect(v.decision).toBe('block');
+    expect(v.reasons.join(' ')).toContain('proved you are over 18 with your Concordium ID');
+    // A proof is something the person can go and produce, so the card stays pressable.
+    expect(v.retryable).toBe(true);
+  });
+
+  test('a proof that ran out is refused, and says to prove it again', () => {
+    const v = evaluatePayAgent({
+      ...base,
+      age: { validUntil: new Date('2026-11-05T18:00:00Z') },
+    });
+    expect(v.decision).toBe('block');
+    expect(v.reasons.join(' ')).toContain('run out');
+    expect(v.retryable).toBe(true);
+  });
+
+  test('a proof that still stands is the one thing that lets the payment through', () => {
+    expect(evaluatePayAgent({ ...base, age: { validUntil: AGE_OK } })).toEqual({
+      decision: 'allow',
+      reasons: [],
+      retryable: false,
+    });
+  });
+
+  test('a press with no standing proof pays nothing and names the proof it needs', async () => {
+    await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+    try {
+      paid = [];
+      await surface().answer(u.userId, u.space, { kind: 'quote' });
+      const token = lastToken();
+      const res = await press(token, 'pay_agent');
+      expect(res.status).toBe(200);
+      expect(paid).toEqual([]);
+      const row = await cardOf(token);
+      // A proof is something the person can go and produce, so the card stays
+      // pressable and gains the reason instead of burning itself.
+      expect(row.state).toBe('ready');
+      expect(copyOf(row)).toContain('proved you are over 18 with your Concordium ID');
+      expect(row.lines).toContainEqual({ label: 'Paid', value: 'nothing' });
+    } finally {
+      await proveAge(u.userId);
+    }
+  });
+
+  test('a proof that ran out stops the press until a fresh one stands', async () => {
+    await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+    await proveAge(u.userId, new Date('2026-11-01T00:00:00Z'));
+    try {
+      paid = [];
+      await surface().answer(u.userId, u.space, { kind: 'quote' });
+      const token = lastToken();
+      await press(token, 'pay_agent');
+      expect(paid).toEqual([]);
+      const refused = await cardOf(token);
+      expect(refused.state).toBe('ready');
+      expect(copyOf(refused)).toContain('run out');
+
+      // The same card, once the person has proved it again: the refusal is a
+      // check that clears, so pressing again is the expected move. The press
+      // mints the approval and the enrolled device's signature is what pays.
+      await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+      await proveAge(u.userId);
+      const again = await press(token, 'pay_agent');
+      expect(again.status).toBe(200);
+      expect(await approve(token)).toEqual({ status: 'settled' });
+      expect(paid).toHaveLength(1);
+    } finally {
+      await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+      await proveAge(u.userId);
+    }
+  });
+});
+
+describe('a challenge is answered only by the credential it was minted for', () => {
+  const OTHER_DID = `did:ccd:testnet:cred:${'cd'.repeat(48)}`;
+  /**
+   * What the fake age child answers on its next run; a test sets it. An `ok` line
+   * is written to stdout and the child exits 0. `raw` makes it write `raw` to
+   * stdout, `stderr` to stderr and exit `code`, the shape a wasm failure takes.
+   */
+  let answer: Record<string, unknown> & { raw?: string; code?: number; stderr?: string };
+  let a: TestEngine;
+  let au: Awaited<ReturnType<typeof enrolledUser>>;
+
+  const alreadyThere = 'the proof did not verify';
+
+  beforeAll(async () => {
+    answer = {
+      ok: true,
+      did: AGE_DID,
+      credId: 'ab'.repeat(48),
+      account: AGE_ACCOUNT,
+      range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+      minAge: AGE_MIN,
+      network: 'testnet',
+    };
+    const spawnFn = (() => {
+      const close: ((code: number | null) => void)[] = [];
+      const child = {
+        stdout: {
+          on: (_event: 'data', cb: (chunk: unknown) => void) => {
+            if (typeof answer.raw === 'string') queueMicrotask(() => cb(answer.raw as string));
+            else queueMicrotask(() => cb(`${JSON.stringify(answer)}\n`));
+          },
+        },
+        stderr: {
+          on: (_event: 'data', cb: (chunk: unknown) => void) => {
+            if (typeof answer.stderr === 'string') queueMicrotask(() => cb(answer.stderr));
+          },
+        },
+        stdin: { end: () => {} },
+        on: (event: string, cb: unknown) => {
+          if (event === 'close') close.push(cb as (code: number | null) => void);
+        },
+        kill: () => {},
+      };
+      setTimeout(
+        () =>
+          close.forEach((cb) => void cb(typeof answer.raw === 'string' ? (answer.code ?? 0) : 0)),
+        0,
+      );
+      return child;
+    }) as unknown as SpawnFn;
+
+    const ageVerify = new AgeVerifier({
+      scriptPath: join(ROOT, 'services', 'x402', 'src', 'age-verify.mjs'),
+      network: 'testnet',
+      minAge: AGE_MIN,
+      env: {},
+      log: createLogger('silent'),
+      spawn: spawnFn,
+      nodeBin: 'node',
+    });
+    a = await makeEngine({ extra: { ageVerify } });
+    au = await enrolledUser(a);
+  }, 120_000);
+
+  afterAll(async () => {
+    await a?.db.close();
+  });
+
+  const post = (path: string, body: unknown) =>
+    a.engine.app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  function presentation(challenge: string) {
+    return {
+      presentationContext: challenge,
+      type: 'VerifiablePresentation' as const,
+      proof: {},
+      verifiableCredential: [{}],
+    };
+  }
+
+  async function mintChallenge(did = AGE_DID) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const res = await post('/v1/me/age/challenge', {
+      accountId: au.accountId,
+      timestamp,
+      did,
+      signature: au.keys.sign(ageChallengeMessage(au.accountId, did, timestamp)),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as {
+      challenge: string;
+      minAge: number;
+      network: string;
+      upper: string;
+      request: { credentialStatements: { id: string; statement: unknown[] }[] };
+    };
+  }
+
+  async function handBack(challenge: string) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    return post('/v1/me/age/verify', {
+      accountId: au.accountId,
+      timestamp,
+      signature: au.keys.sign(ageVerifyMessage(au.accountId, challenge, timestamp)),
+      challenge,
+      presentation: presentation(challenge),
+    });
+  }
+
+  test('the challenge says which credential it is for, on the network it will verify', async () => {
+    const minted = await mintChallenge();
+    expect(minted.minAge).toBe(AGE_MIN);
+    expect(minted.network).toBe('testnet');
+    expect(minted.upper).toBe(AGE_UPPER);
+    expect(minted.request.credentialStatements).toEqual([
+      {
+        id: AGE_DID,
+        statement: [
+          { type: 'AttributeInRange', attributeTag: 'dob', lower: AGE_FLOOR, upper: AGE_UPPER },
+        ],
+      },
+    ]);
+    // A signature over a challenge minted for another DID is not this request.
+    const timestamp = Math.floor(Date.now() / 1000);
+    const forged = await post('/v1/me/age/challenge', {
+      accountId: au.accountId,
+      timestamp,
+      did: AGE_DID,
+      signature: au.keys.sign(ageChallengeMessage(au.accountId, OTHER_DID, timestamp)),
+    });
+    expect(forged.status).toBe(401);
+  });
+
+  test('an answer from another credential is refused, and nothing stands', async () => {
+    const minted = await mintChallenge();
+    answer = {
+      ok: true,
+      did: OTHER_DID,
+      credId: 'cd'.repeat(48),
+      account: AGE_ACCOUNT,
+      range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+      minAge: AGE_MIN,
+      network: 'testnet',
+    };
+    const res = await handBack(minted.challenge);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: string; why?: string };
+    expect(body.error).toBe('not_verified');
+    expect(body.why).toBe(alreadyThere);
+    const standing = await a.engine.repos.ageProofs.latestVerified(au.userId);
+    expect(standing).toBeNull();
+  });
+
+  test('a challenge can be answered once, and its refusal is never walked back', async () => {
+    const minted = await mintChallenge();
+    answer = {
+      raw: '',
+      code: 1,
+      stderr:
+        "Error: dummy value ('dummy') failed non-equality check\n    at <anonymous> (file:///x/oidc.mjs:1:1)",
+    };
+    const first = await handBack(minted.challenge);
+    expect(first.status).toBe(400);
+    const text = JSON.stringify(await first.json());
+    // The child's wasm error is not a verdict on the person: it never reads as
+    // "you are under 18", because nothing here knows their birth date.
+    expect(text).not.toContain('under 18');
+    expect(text).not.toContain('too young');
+
+    // The same challenge, answered again after the child would say yes: it was
+    // claimed once and refused, so it is gone, and the answer is the same
+    // sentence a stranger's challenge gets.
+    answer = {
+      ok: true,
+      did: AGE_DID,
+      credId: 'ab'.repeat(48),
+      account: AGE_ACCOUNT,
+      range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+      minAge: AGE_MIN,
+      network: 'testnet',
+    };
+    const second = await handBack(minted.challenge);
+    expect(second.status).toBe(400);
+    expect((await second.json()) as Record<string, unknown>).toEqual({
+      error: 'not_verified',
+      why: alreadyThere,
+    });
+    expect(await a.engine.repos.ageProofs.latestVerified(au.userId)).toBeNull();
+  });
+
+  test('a proof over the minted challenge is what leaves a standing proof behind', async () => {
+    const minted = await mintChallenge();
+    const res = await handBack(minted.challenge);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; range: unknown; validUntil: string };
+    expect(body.ok).toBe(true);
+    expect(body.range).toEqual({ lower: AGE_FLOOR, upper: AGE_UPPER });
+    expect(new Date(body.validUntil).getTime()).toBeGreaterThan(Date.now());
+
+    const standing = await a.engine.repos.ageProofs.latestVerified(au.userId);
+    expect(standing?.did).toBe(AGE_DID);
+    expect(standing?.account).toBe(AGE_ACCOUNT);
+    expect(standing?.range).toEqual({ lower: AGE_FLOOR, upper: AGE_UPPER });
   });
 });

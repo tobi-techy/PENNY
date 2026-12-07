@@ -171,10 +171,14 @@ export async function quoteService(
 // lives on the approval-card press instead: x402/payer.ts, reached only from
 // cards/actions.ts `payQuoted` when a `pay` button is pressed.
 //
-// Settlement itself is not blocked. Fourteen finalized testnet transfers of
+// Settlement itself is not blocked. Seventeen finalized testnet transfers of
 // 500,000 atomic each have left the payer's account (block heights 51417859 to
-// 51428271, as of 2026-11-29). Two of them carry run records and a cited hash:
-// d46d701a..., from `services/x402` paying the endpoint directly, cited in
-// docs/CONCORDIUM-AGENT-PAYMENTS.md, and 2f264730..., from that press, cited in
-// that doc and docs/CONCORDIUM.md. Both settled with the fee paid by a sponsor
-// distinct from payer and payee.
+// 51617043, as of 2026-12-03T10:20Z). Four of them carry run records and a cited hash:
+// d46d701a..., from `services/x402` paying the endpoint directly; 2f264730...,
+// from that press; 34f9dbaf..., the press from the merged tree; and e5f859e6...,
+// the press from `main`. All four are cited in docs/CONCORDIUM-AGENT-PAYMENTS.md
+// and docs/x402-settlement-evidence.json under `settlement`, `guardPress`,
+// `mergedPress` and `mainPress`, and all four settled with the fee paid by a
+// sponsor distinct from payer and payee. The file holds a fifth record with #45,
+// `rehearsalPress` (35efb1a5..., block 51617043): the seventeenth transfer, a
+// rehearsal of the filmed beat, cited nowhere.
