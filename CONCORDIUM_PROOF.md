@@ -3,7 +3,7 @@
 Network: testnet (`ccd:4221332d34e1694168c2a0c0b3fd0f27`)
 Owner account: `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`
 Contracts: CIS-8004 `<12802,0>`, CIS-8 `<12801,0>`
-Checked: 2026-12-03T10:26:39.753Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
+Checked: 2026-12-07T13:14:52.931Z (badges, card hashes, CIS-8 binding, passport, x402 settlement)
 
 ## Badges
 
@@ -72,21 +72,21 @@ written, and the rows marked **captured run** come from
 | Claim | Read from | Result |
 |---|---|---|
 | the settlement transaction is finalized | chain now | ✔ finalized |
-| the sender is the payer's account | chain now | ✔ 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe |
+| the sender is the payer's account | chain now | ✔ 4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH |
 | the transfer is 500000 atomic CCD to Guard's registry wallet | chain now | ✔ 500000 -> 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT |
 | the sender's cost is zero | chain now | ✔ cost 0 |
-| a sponsor paid the network fee and is not the payer or the payee | chain now | ✔ 3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9 paid 5373126 |
-| the sponsor's charge equals its balance change, to the atomic unit | captured run | ✔ 5373126 vs -5373126 |
+| a sponsor paid the network fee and is not the payer or the payee | chain now | ✔ 395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1 paid 6649716 |
+| the sponsor's charge equals its balance change, to the atomic unit | captured run | ✔ 6649716 vs -6649716 |
 | the payer was debited exactly the price and nothing else | captured run | ✔ -500000 |
 | the payee was credited exactly the price | captured run | ✔ 500000 |
 | the unbadged control moved by nothing, in the settlement or the refusal | captured run | ✔ settlement 0, refusal 0 |
 | the refusal is a 403 with no settlement and no transaction | captured run | ✔ 403 verified_badge_required |
 | the refusal moved no balance for any of the four accounts | captured run | ✔ sponsor 0, payer 0, payee 0, control 0 |
-| credential 0 deployed sponsor's account | chain now | ✔ finalized, 3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9 |
-| credential 1 deployed payer's account | chain now | ✔ finalized, 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe |
-| credential 2 deployed control's account | chain now | ✔ finalized, 3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA |
-| the buyer's agent is registered | chain now | ✔ finalized (token 1560) |
-| the buyer's card hash is pinned | chain now | ✔ finalized (token 1560) |
+| credential 0 deployed sponsor's account | chain now | ✔ finalized, 395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1 |
+| credential 1 deployed payer's account | chain now | ✔ finalized, 4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH |
+| credential 2 deployed control's account | chain now | ✔ finalized, 39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG |
+| the buyer's agent is registered | chain now | ✔ finalized (token 1959) |
+| the buyer's card hash is pinned | chain now | ✔ finalized (token 1959) |
 | the four roles are four different accounts | captured run | ✔ 4 distinct |
 
 ### The settlement
@@ -95,13 +95,13 @@ written, and the rows marked **captured run** come from
 signed a sponsored transfer to Guard's registry wallet, the facilitator verified and
 sponsored it, and the seller answered **200** after finalisation:
 
-[d46d701a](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837)
+[2367dc9e](https://ccdexplorer.io/testnet/transaction/2367dc9e3b49770a788fb25a8760e178a49087c0474f835474c32f58565c680d)
 
 | Account | Before | After | Change |
 |---|---|---|---|
-| Payer (credential 1) | 19962185591 | 19961685591 | -500000 |
-| Guard's registry wallet | 19779914010 | 19780414010 | 500000 |
-| Sponsor (credential 0) | 19973124820 | 19967751694 | -5373126 |
+| Payer (credential 1) | 19954871018 | 19954371018 | -500000 |
+| Guard's registry wallet | 19786914010 | 19787414010 | 500000 |
+| Sponsor (credential 0) | 19986700568 | 19980050852 | -6649716 |
 | Unbadged control (credential 2) | 20000000000 | 20000000000 | 0 |
 
 Those four rows are balances read over gRPC around that one run, not a general
