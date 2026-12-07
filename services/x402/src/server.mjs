@@ -22,12 +22,17 @@ import { decodePaymentSignatureHeader, HTTPFacilitatorClient } from '@x402/core/
 import { paymentMiddlewareFromConfig } from '@x402/hono';
 import { Hono } from 'hono';
 import { log, logFailure } from './log.mjs';
+import { readPublicUrl } from './quote.mjs';
 import { mcpTool, readBadge } from './registry.mjs';
 import { CAIP2, NETWORK, readRegistryConfig } from './shared.mjs';
 
 const PORT = Number(process.env.PENNY_X402_PORT ?? 4020);
 const FACILITATOR_URL = process.env.PENNY_X402_FACILITATOR_URL ?? 'http://localhost:4021';
 const network = NETWORK === 'mainnet' ? CAIP2.mainnet : CONCORDIUM_TESTNET_CAIP2;
+
+// The address a buyer across the proxy can open. Behind one, `getUrl()` is the
+// proxy's upstream, so the published 402 has to name the public URL itself.
+const PUBLIC_URL = readPublicUrl();
 
 const config = readRegistryConfig();
 const GUARD = config.agents.find((a) => a.slug === 'guard');
@@ -113,6 +118,7 @@ const routes = {
     },
     description: 'Guard reviews a plan, a contract, or a counterparty and returns a risk note.',
     mimeType: 'application/json',
+    ...(PUBLIC_URL ? { resource: PUBLIC_URL } : {}),
   },
 };
 
@@ -184,6 +190,9 @@ app.get('/health', async (c) => {
       network,
       price: PRICE,
       facilitator: FACILITATOR_URL,
+      // Null means the quote names whatever URL the request arrived on, which is
+      // right on a direct connection and wrong behind a TLS proxy.
+      publicUrl: PUBLIC_URL,
     });
   } catch (e) {
     return c.json(
@@ -218,4 +227,9 @@ serve({ fetch: app.fetch, port: PORT }, () => {
     ),
   );
   log(`facilitator ${FACILITATOR_URL}`);
+  log(
+    PUBLIC_URL
+      ? `quotes name ${PUBLIC_URL}`
+      : 'quotes name the request URL (no PENNY_X402_PUBLIC_URL)',
+  );
 });

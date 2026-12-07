@@ -1,0 +1,30 @@
+# One host, one certificate, two upstreams.
+#
+# The seller owns the root because that is the address its 402 names
+# (PENNY_X402_PUBLIC_URL). The facilitator sits under /facilitator so its
+# /verify and /settle cannot collide with the seller's /guard/review, /badge and
+# /health, and so a judge can see both services on one host.
+#
+# Caddy terminates TLS and is the only container that publishes a host port:
+# neither Node process is reachable except through it.
+{$X402_HOST} {
+	encode zstd gzip
+
+	# x402 request bodies are small signed transfers; cap them before anything
+	# parses a payment payload.
+	request_body {
+		max_size 64KB
+	}
+
+	handle_path /facilitator/* {
+		reverse_proxy facilitator:4021
+	}
+
+	handle {
+		reverse_proxy seller:4020
+	}
+
+	header {
+		-Server
+	}
+}

@@ -17,6 +17,9 @@ ios/build/
 node_modules/
 !.env.example
 
+# Deploy secrets: deploy/.env is covered by .env.* above, the seed mount is not.
+deploy/secrets/
+
 # Local tooling state, never committed
 .perch/
 .concordium/

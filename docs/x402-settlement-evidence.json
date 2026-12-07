@@ -270,5 +270,76 @@
       "payeeHasTheTransaction": true,
       "pressSucceeded": true
     }
+  },
+  "rehearsalPress": {
+    "what": "The approve press from the shipped tree alone: main 18ef0d9, checkout 5de0e34, with nothing unmerged in the path. apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the engine spawned services/x402/src/pay.mjs, which read the payee badge, signed a sponsored transfer and settled. This is the rehearsal of the filmed demo beat, run to prove the beat works before Tobi records it; the filmed press is a later, separate record.",
+    "stoodInFor": "Everything off the payment path, as in guardPress and mergedPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.",
+    "ranAt": "2026-12-03T10:20:01Z",
+    "checkout": "5de0e34dad3cfe55fdb00186307c2ef17d98c09b",
+    "baseCheckout": "18ef0d9c507a2e3df92cc963c6d8eb05ea8f5cb7",
+    "whyNotJustBase": "None: the tree this press ran on is main itself. #44 merged the signer-shape fix (trackSigner in services/x402/src/shared.mjs) into main at 18ef0d9, so pay.mjs now hands web-sdk a signer with sign(digest) on it and the press needs no change on the payment path. The checkout 5de0e34 is byte-identical to origin/main 18ef0d9: git diff --stat between them is empty.",
+    "transaction": "35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
+    "blockHeight": 51617043,
+    "blockTime": "2026-12-03T10:20:08.605Z",
+    "submissionStatus": {
+      "amount": "500000",
+      "cost": "0",
+      "outcome": "success",
+      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "status": "finalized",
+      "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "blockHash": "113a2c9c526695af6bc4bd562d00e728dd591aea6dcc9b6ec2ae1afd8bccbda4",
+      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "sponsorCost": "5835317",
+      "energyCost": "635"
+    },
+    "sellerAtPress": {
+      "origin": "http://localhost:4020",
+      "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "priceAtomic": "500000",
+      "readAt": "2026-12-03T10:21:19.448Z",
+      "note": "read from the running seller while the press record was assembled; the transfer below names the same payee"
+    },
+    "payeeBadge": {
+      "token": "JyP9WeDVZoYEmqQfdWWtd",
+      "state": "valid",
+      "wallet": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
+      "readByPayer": "proved by the press itself: the payee gate refuses a 402 whose badge is not valid before the scheme signs (services/x402/src/payee-gate.mjs), so a settled transfer means the payer's own read returned valid",
+      "readBySeller": "2026-12-03T10:19:45.269Z, seller startup line in the same press window (badge gate verified the payer at 10:20:05.589Z, settled at 10:20:11.167Z)"
+    },
+    "card": {
+      "result": "Paid the other agent | settled.",
+      "paid": "0.5 CCD",
+      "paidAtomic": "500000",
+      "settlement": "35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
+      "states": ["ready", "approving", "done"],
+      "statesSource": "ready, approving, done come from the press handler and the card repository (apps/engine/src/cards/actions.ts); this run proves the last of them, because the harness asserts row.state === \"done\" and the printed result line is the done title. The mid-press state is not printed by any surface."
+    },
+    "balancesAfter": {
+      "sponsor": "19907492658",
+      "payer": "19956185591",
+      "payee": "19785914010",
+      "control": "20000000000"
+    },
+    "pressLines": [
+      "card result: Paid the other agent | settled.",
+      "card paid line: 0.5 CCD",
+      "card settlement: 35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
+      "explorer: https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
+      "payer outcome: {\"status\":\"settled\",\"price\":\"0.5\",\"payee\":\"3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT\",\"txHash\":\"35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c\",\"explorerUrl\":\"https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c\"}"
+    ],
+    "pressExitCode": 0,
+    "payeeSawSettlement": true,
+    "checks": {
+      "finalized": true,
+      "payerChargedThePrice": true,
+      "payerIsNotPayee": true,
+      "paidTheSellerItQuoted": true,
+      "sponsorPaidTheFee": true,
+      "cardMatchesChain": true,
+      "payeeHasTheTransaction": true,
+      "pressSucceeded": true
+    }
   }
 }
