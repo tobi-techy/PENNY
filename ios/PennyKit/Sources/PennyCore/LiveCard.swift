@@ -147,6 +147,12 @@ public struct ApprovalIntent: Equatable, Sendable {
     /// Same mapping as approvalActionOf() in packages/shared/src/approval-hash.ts.
     public static func from(plan: JSONValue) -> ApprovalIntent? {
         func s(_ k: String) -> String? { plan[k]?.stringValue }
+        // pay_agent is checked before the switch, like approvalActionFor: a pay carries no
+        // NEAR action, so the action names the Concordium account and the atomic amount.
+        if s("kind") == "pay_agent" {
+            guard let payee = s("payee"), let amountAtomic = s("amountAtomic") else { return nil }
+            return ApprovalIntent(type: "pay_agent", to: payee, amount: amountAtomic, asset: "CCD")
+        }
         switch s("kind") {
         case "send":
             guard let to = s("to"), let amount = s("amount"), let asset = s("asset") else { return nil }
@@ -239,6 +245,7 @@ public struct ApprovalTicket: Equatable, Sendable {
         case "write": return "Approve: \(detail.title)"
         case "create_bot": return "Approve your new bot"
         case "grant_bot": return "Approve \(detail.title)"
+        case "pay_agent": return "Approve paying \(CcdAmount.display(atomic: intent.amount)) CCD"
         default: return "Approve with Face ID"
         }
     }
@@ -278,6 +285,23 @@ public struct ApprovalSignatures: Sendable {
     public let signature: Data
     public let signedDelegateAction: SignedDelegateAction?
     public let planSignature: Data?
+}
+
+/// CCD amounts for people: atomic units (10^-6 CCD) to "0.01". Mirrors atomicToCcd() in
+/// apps/engine/src/brain/x402.ts; apps/engine/test/pay-agent-drift.test.ts pins the values.
+public enum CcdAmount {
+    public static func display(atomic: String, maxDecimals: Int = 6) -> String {
+        guard !atomic.isEmpty, atomic.allSatisfy(\.isNumber) else { return atomic }
+        guard var n = UInt64(atomic) else { return atomic }
+        let scale = 1_000_000 as UInt64
+        let whole = n / scale
+        n %= scale
+        var frac = String(n)
+        frac = String(repeating: "0", count: 6 - frac.count) + frac
+        frac = String(frac.prefix(max(1, maxDecimals)))
+        while frac.hasSuffix("0") { frac.removeLast() }
+        return frac.isEmpty ? "\(whole)" : "\(whole).\(frac)"
+    }
 }
 
 /// NEAR amounts for people: yocto (10^-24) base units to "0.1". Never shows the unit name

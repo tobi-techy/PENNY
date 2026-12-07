@@ -6,7 +6,7 @@
  * screen didn't describe.
  */
 import { canonicalize } from '@penny/shared/canonical';
-import { sha256, toBase64Url } from './encoding.ts';
+import { ccdDisplay, sha256, toBase64Url } from './encoding.ts';
 
 export type ApprovalAction = { type: string; to: string; amount: string; asset: string };
 
@@ -39,6 +39,8 @@ export function actionOf(plan: Plan): ApprovalAction | null {
       return { type: 'write', to: `${s('toolkit')}:${s('toolSlug')}`, amount: '0', asset: 'none' };
     case 'grant_bot':
       return { type: 'grant_bot', to: `${s('slug')}:${s('toolId')}`, amount: '0', asset: 'none' };
+    case 'pay_agent':
+      return { type: 'pay_agent', to: s('payee'), amount: s('amountAtomic'), asset: s('asset') };
     default:
       return null;
   }
@@ -97,6 +99,8 @@ export function describeAction(x: ApprovalAction): string {
       return x.to === 'penny:PENNY_UNFREEZE' ? 'Unfreeze Penny' : `Act in ${x.to.split(':')[0]}`;
     case 'grant_bot':
       return `Let ${x.to.split(':')[0]} use ${x.to.split(':')[1]}`;
+    case 'pay_agent':
+      return `Pay ${ccdDisplay(x.amount)} ${x.asset} to ${x.to}`;
     default:
       return `${x.type} ${x.amount} ${x.asset} to ${x.to}`;
   }

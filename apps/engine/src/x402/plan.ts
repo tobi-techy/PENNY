@@ -8,6 +8,7 @@
  * before the payer is ever started.
  */
 import { type BadgeCheck, type ConcordiumClient, verdictOf } from '@penny/concordium';
+import { approvalActionFor, standalonePlanHash } from '@penny/shared';
 import { z } from 'zod';
 import { atomicToCcd } from '../brain/x402.ts';
 import { isAccountAddress } from '../concordium/intents.ts';
@@ -43,6 +44,42 @@ export type PayAgentPlan = z.infer<typeof PayAgentPlan>;
 
 /** How long a drawn pay card stays payable. */
 export const PAY_PLAN_TTL_MS = 10 * 60_000;
+
+/**
+ * The four fields a person approves, from the plan alone. A pay has no NEAR
+ * actions, so the action names the payee and the atomic amount.
+ */
+export function payApprovalAction(plan: PayAgentPlan): {
+  type: string;
+  to: string;
+  amount: string;
+  asset: string;
+} {
+  return approvalActionFor(plan);
+}
+
+/**
+ * What the enrolled device signs over: sha256 of { plan, actions: [] }. The card
+ * page recomputes the same bytes from the plan it is handed before it signs, so
+ * this hash cannot drift from the payment it seals.
+ */
+export function payPlanHash(plan: PayAgentPlan): string {
+  return standalonePlanHash(plan);
+}
+
+/** "0.01 CCD": the amount as the person reads it, on the card and the row. */
+export function payAmountDisplay(plan: PayAgentPlan): string {
+  return `${atomicToCcd(plan.amountAtomic)} CCD`;
+}
+
+/** The lines the approval card shows: who is paid, how much, for what. */
+export function payApprovalFacts(plan: PayAgentPlan): { label: string; value: string }[] {
+  return [
+    { label: 'Pays', value: plan.payee },
+    { label: 'Amount', value: payAmountDisplay(plan) },
+    { label: 'Agent', value: plan.badge.agent },
+  ];
+}
 
 /**
  * What the registry said about the payee: valid, invalid, not listed, or not
