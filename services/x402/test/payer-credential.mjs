@@ -23,14 +23,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { ConcordiumHdWallet } from '@concordium/web-sdk';
-import { PAYER_ACCOUNT_MISMATCH_EXIT } from '../src/shared.mjs';
+import { PAYER_ACCOUNT_MISMATCH_EXIT, readTestnetAccounts } from '../src/shared.mjs';
 
 const SEED = '00'.repeat(64);
 const wallet = ConcordiumHdWallet.fromHex(SEED, 'Testnet');
 const publicKey = (credential) => wallet.getAccountPublicKey(0, 0, credential).toString('hex');
 
-// The addresses the provisioning run deployed, which is what a refusal names.
-const SPONSOR = '3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9';
+// The addresses the provisioning run deployed, which is what a refusal names: the
+// sponsor is read rather than pinned, so re-provisioning the identity does not
+// leave this file asserting an account the config no longer names.
+const SPONSOR = readTestnetAccounts().accounts.sponsor.address;
 const PAYER = '4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe';
 const STRANGER = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
 

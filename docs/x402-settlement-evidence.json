@@ -192,11 +192,7 @@
       "result": "Paid the other agent",
       "paid": "0.5 CCD",
       "settlement": "34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
-      "states": [
-        "ready",
-        "approving",
-        "done"
-      ]
+      "states": ["ready", "approving", "done"]
     },
     "cardStates": "Code-derived, not printed by this run's log, which records the finished card: the approval row is claimed ready, then approving, then done (apps/engine/src/cards/actions.ts:288), the mid-press row is pinned as approving by apps/engine/test/concordium-trust.test.ts, and every state change is pushed to the transport as an in-place edit whose approving bubble reads 'approving…' (apps/engine/src/cards/sender.ts:378). The harness's transport is a plain FakeMessaging in a space that is not a /demo session, so editCard is not a no-op for it. Over /demo the port's editCard is an empty method (apps/engine/src/ports/demo-messaging.ts:66), so a /demo viewer sees the ready card and then the done card, with no approving state in between.",
     "sellerSelfGate": "[01:19:51] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
@@ -249,11 +245,7 @@
       "paid": "0.5 CCD",
       "paidAtomic": "500000",
       "settlement": "e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213",
-      "states": [
-        "ready",
-        "approving",
-        "done"
-      ],
+      "states": ["ready", "approving", "done"],
       "statesSource": "ready, approving, done come from the press handler and the card repository (apps/engine/src/cards/actions.ts); this run proves the last of them, because the harness asserts row.state === \"done\" and the printed result line is the done title. The mid-press state is not printed by any surface."
     },
     "balancesAfter": {
