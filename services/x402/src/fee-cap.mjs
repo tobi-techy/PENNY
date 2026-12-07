@@ -94,18 +94,23 @@ export function readFeePolicy(env = process.env) {
 /**
  * The energy the caller declared in the transaction they want sponsored.
  *
- * The transaction arrives as JSON with the energy as a string or a number; both are
- * whole NRG. Anything else is refused here rather than coerced into a bound.
+ * An account transaction serialises its energy as `executionEnergyAmount` — the
+ * name the Concordium SDK emits and the one a real payment carries — while the
+ * energy-only shape of an earlier draft used `header.energy`. Both name the same
+ * NRG figure, so both are read, and neither is coerced into a bound.
  */
 export function declaredEnergy(paymentPayload) {
-  const raw = paymentPayload?.payload?.signedTransaction?.header?.energy;
+  const header = paymentPayload?.payload?.signedTransaction?.header;
+  const raw = header?.executionEnergyAmount ?? header?.energy;
   if (raw === undefined || raw === null || raw === '') {
-    throw new Error('payment payload carries no signedTransaction.header.energy');
+    throw new Error(
+      'payment payload carries no signedTransaction.header.executionEnergyAmount',
+    );
   }
   const text = typeof raw === 'number' ? String(raw) : raw;
   if (typeof text !== 'string' || !/^\d+$/.test(text.trim())) {
     throw new Error(
-      `signedTransaction.header.energy must be whole NRG, got ${JSON.stringify(raw)}`,
+      `signedTransaction.header.executionEnergyAmount must be whole NRG, got ${JSON.stringify(raw)}`,
     );
   }
   return BigInt(text.trim());
