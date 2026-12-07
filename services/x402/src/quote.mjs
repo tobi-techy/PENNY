@@ -100,3 +100,37 @@ export function exceedsCap(amountAtomic, capAtomic) {
   if (amount === null || cap === null) return false;
   return amount > cap;
 }
+
+/**
+ * The https URL this resource is reachable at from outside, or null.
+ *
+ * The middleware advertises `routeConfig.resource || adapter.getUrl()`, and behind
+ * a proxy that terminates TLS `adapter.getUrl()` is the proxy's upstream —
+ * `http://localhost:4020/guard/review` — so a buyer on the far side of the proxy is
+ * quoted a destination it cannot open. `@hono/node-server` does not read
+ * `X-Forwarded-Proto`, so the public address has to be stated, and a value we cannot
+ * parse fails at boot rather than quoting an http URL into a paid 402.
+ */
+export function readPublicUrl(raw = process.env.PENNY_X402_PUBLIC_URL) {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const setting = 'PENNY_X402_PUBLIC_URL';
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error(`${setting} must be an absolute https URL, got "${text}"`);
+  }
+  if (url.protocol !== 'https:') {
+    throw new Error(
+      `${setting} must be https, got "${text}": a 402 that names an http resource is one a buyer ` +
+        'cannot verify it is paying over',
+    );
+  }
+  if (url.search || url.hash) {
+    throw new Error(
+      `${setting} names the paid resource, so it carries no query or fragment: got "${text}"`,
+    );
+  }
+  return text;
+}

@@ -32,6 +32,7 @@ import {
 import { ExactConcordiumScheme } from '@x402/concordium/exact/facilitator';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { Hono } from 'hono';
+import { createEnergyBudget, readFeePolicy, sponsorFeeGate } from './fee-cap.mjs';
 import { log, logFailure } from './log.mjs';
 import { fetchPublished, matchIssued } from './quote.mjs';
 import {
@@ -50,6 +51,12 @@ const PORT = Number(process.env.PENNY_X402_FACILITATOR_PORT ?? 4021);
 const PAID_RESOURCE = process.env.PENNY_X402_SELLER_URL ?? 'http://localhost:4020/guard/review';
 
 const config = readRegistryConfig();
+
+// What we will pay to sponsor one settlement, and how much of it one window may
+// spend. The declared energy in the caller's transaction is theirs to choose, so
+// it is bounded here before anything signs.
+const feePolicy = readFeePolicy();
+const feeBudget = createEnergyBudget(feePolicy);
 const sponsor = process.env.PENNY_X402_SPONSOR ?? config.ownerAccount;
 const network = NETWORK === 'mainnet' ? CAIP2.mainnet : CONCORDIUM_TESTNET_CAIP2;
 
@@ -111,6 +118,13 @@ app.get('/health', (c) =>
     network,
     grpc: `${host}:${port}`,
     kinds: facilitator.getSupported().kinds,
+    fees: {
+      maxEnergyPerSettlement: String(feePolicy.maxEnergy),
+      budgetEnergy: String(feeBudget.budgetEnergy),
+      windowMs: feeBudget.windowMs,
+      spentEnergy: String(feeBudget.spent()),
+      resetsAt: feeBudget.resetsAt() === null ? null : new Date(feeBudget.resetsAt()).toISOString(),
+    },
   }),
 );
 
@@ -156,6 +170,16 @@ app.post('/verify', async (c) => {
       402,
     );
   }
+  // Verify signs nothing, but a payload this facilitator would refuse to sponsor
+  // should not come back valid: that is the verified-but-unsettled shape that costs
+  // a caller money without giving them service.
+  const fee = sponsorFeeGate(body.paymentPayload, { policy: feePolicy, budget: feeBudget });
+  if (!fee.ok) {
+    return c.json(
+      { isValid: false, invalidReason: fee.errorReason, message: fee.message },
+      fee.status,
+    );
+  }
   try {
     return c.json(await facilitator.verify(body.paymentPayload, body.paymentRequirements));
   } catch (e) {
@@ -173,8 +197,24 @@ app.post('/settle', async (c) => {
   if (!issued.ok) {
     return c.json({ success: false, errorReason: issued.reason, published: issued.published }, 402);
   }
+  const fee = sponsorFeeGate(body.paymentPayload, { policy: feePolicy, budget: feeBudget });
+  if (!fee.ok) {
+    log(
+      { errorReason: fee.errorReason, declaredEnergy: fee.energy, status: fee.status },
+      'refused to sponsor',
+    );
+    return c.json(
+      { success: false, errorReason: fee.errorReason, message: fee.message },
+      fee.status,
+    );
+  }
   try {
-    return c.json(await facilitator.settle(body.paymentPayload, body.paymentRequirements));
+    const result = await facilitator.settle(body.paymentPayload, body.paymentRequirements);
+    // Only a settle that actually went through is charged against the window: a
+    // failure moved nothing, so counting it would shrink the budget for spending
+    // that never happened.
+    if (result?.success) feeBudget.record(fee.energy);
+    return c.json(result);
   } catch (e) {
     logFailure('settle threw', e);
     return c.json({ success: false, errorReason: 'facilitator_error', error: e.message }, 500);

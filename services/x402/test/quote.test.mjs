@@ -6,6 +6,7 @@ import {
   fetchPublished,
   matchIssued,
   publishedTerms,
+  readPublicUrl,
   terms,
 } from '../src/quote.mjs';
 
@@ -159,5 +160,47 @@ describe('the buyer cap', () => {
   test('rejects a cap that is not an integer amount', () => {
     expect(atomicAmount('0.05')).toBeNull();
     expect(exceedsCap('500000', '0.05')).toBe(false);
+  });
+});
+
+describe('readPublicUrl', () => {
+  test('is null when the setting is absent or blank', () => {
+    expect(readPublicUrl()).toBeNull();
+    expect(readPublicUrl('')).toBeNull();
+    expect(readPublicUrl('   ')).toBeNull();
+  });
+
+  test('passes an https resource through, trimmed', () => {
+    expect(readPublicUrl('https://x402.example.dev/guard/review')).toBe(
+      'https://x402.example.dev/guard/review',
+    );
+    expect(readPublicUrl('  https://x402.example.dev/guard/review  ')).toBe(
+      'https://x402.example.dev/guard/review',
+    );
+  });
+
+  test('refuses a value that is not an absolute https URL, naming the setting', () => {
+    for (const bad of [
+      'x402.example.dev/guard/review',
+      '//x402.example.dev/guard/review',
+      'http://x402.example.dev/guard/review',
+      'https://x402.example.dev/guard/review?agent=1',
+      'https://x402.example.dev/guard/review#frag',
+    ]) {
+      expect(() => readPublicUrl(bad)).toThrow(/PENNY_X402_PUBLIC_URL/);
+    }
+  });
+
+  test('reads the setting from the environment when no argument is given', () => {
+    const before = process.env.PENNY_X402_PUBLIC_URL;
+    try {
+      process.env.PENNY_X402_PUBLIC_URL = 'https://x402.example.dev/guard/review';
+      expect(readPublicUrl()).toBe('https://x402.example.dev/guard/review');
+      process.env.PENNY_X402_PUBLIC_URL = 'http://x402.example.dev/guard/review';
+      expect(() => readPublicUrl()).toThrow(/PENNY_X402_PUBLIC_URL/);
+    } finally {
+      if (before === undefined) delete process.env.PENNY_X402_PUBLIC_URL;
+      else process.env.PENNY_X402_PUBLIC_URL = before;
+    }
   });
 });
