@@ -1,7 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ConcordiumClient } from '@penny/concordium';
-import { AGE_FLOOR, AGE_MIN, ageChallengeMessage, ageVerifyMessage, planApprovalMessage } from '@penny/shared';
+import {
+  AGE_FLOOR,
+  AGE_MIN,
+  ageChallengeMessage,
+  ageVerifyMessage,
+  planApprovalMessage,
+} from '@penny/shared';
 import { sql } from 'drizzle-orm';
 import type { ServiceQuote } from '../src/brain/x402.ts';
 import { isAccountAddress, trustAsk } from '../src/concordium/intents.ts';
