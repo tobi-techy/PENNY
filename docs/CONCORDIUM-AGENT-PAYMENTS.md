@@ -1,6 +1,6 @@
 # Concordium agent payments
 
-Status: **built, and it settles.** The badged payer has made seventeen payments to Guard's registry wallet on Concordium testnet as of 3 December 2026 — every one a 0.5 CCD transfer with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator — by two paths: `pay.mjs` called directly, and the engine's approve press. Four of those seventeen are cited below by hash, because four have a run record behind them; the other thirteen are counted from the account and not claimed as individual runs, and the count grows with every press, so it is dated to the moment it was read. Four is a record count, not a chain count: `docs/x402-settlement-evidence.json` holds four records today — `settlement`, `guardPress`, `mergedPress`, `mainPress` — and #45 adds a fifth, `rehearsalPress`, the seventeenth transfer, settled in block `51617043` ([`35efb1a5…`](https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c)) as a rehearsal of the filmed beat rather than a citation of its own, so a reader who opens that file finds a hash this page does not cite. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
+Status: **built, and it settles.** The badged payer pays Guard's registry wallet on Concordium testnet in 0.5 CCD transfers, each with the sender's cost `0` and the network fee paid by the sponsor of a self-hosted facilitator, by two paths: `pay.mjs` called directly, and the engine's approve press. Five of those transfers are cited below by hash, because each has a run record behind it; any transfer without a record is counted from the account when the account is read, and that count is dated with the read rather than stated as a fixed total. `docs/x402-settlement-evidence.json` names four press records — `guardPress`, `mergedPress`, `mainPress` and `rehearsalPress` — and each carries its own receipt. Balances were read back from chain before and after the `pay.mjs` run (the presses have their hashes and their cards, and one carries a balance reading taken after it, not a before-and-after table). The history below still calls this a proposal; *Build status* describes what runs, and *What we will not claim* applies in full.
 
 ## Why this exists
 
@@ -12,7 +12,7 @@ Penny currently has two of those three, deeply. Identity is four live badges. Th
 
 That strategic split was deliberate and is still right for the product. Face ID and NEP-366 delegate actions are what make Penny non-custodial, and no hackathon is a good reason to rebuild a working settlement rail. But the split leaves a visible hole against the stated rubric, and x402 appears in the brief three separate times, including as a core requirement: *"pay and get paid on its own."*
 
-This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: seventeen settled payments and one refused buyer, read from chain state.
+This document set out to close that hole with a narrow, genuine payment path on Concordium, alongside NEAR rather than instead of it. It now closes it: settled payments, five of them cited by hash, and one refused buyer, read from chain state.
 
 ## What actually exists
 
@@ -157,41 +157,44 @@ Credential deployments, all finalized on testnet: sponsor [`b063677c…`](https:
 
 The sponsor and the payer are two **accounts** of one identity, so they are not two parties. What is separate is the seller: `payTo` is whatever the registry says Guard's `agentWallet` is, and this state directory holds no key for it.
 
-### What is proven: four recorded settlements, seventeen transfers from the account
+### What is proven: two paths, settled transfers
 
 Settlement is not blocked, and it does not rest on one run. The payer account `4NmiXhD…` shows
-seventeen finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
+five finalized transfers of 500,000 atomic CCD to the registry's `agentWallet`
 `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, at block heights 51417859 through 51617043,
-between 19:32 on 28 Nov and 10:20 on 3 December 2026, and in all seventeen the sender's cost was `0` and a
-sponsor paid the network fee. They arrived by two paths. Four of them are cited here, because four
-have a run record behind them:
+between 19:32 on 28 Nov and 10:20 on 3 Dec 2026, and in every one the sender's cost was `0` and a
+sponsor paid the network fee. They arrived by two paths. These five are cited here by hash, because
+each has a run record behind it; the account holds more transfers than that, and their number is
+whatever the account shows when it is read:
 
 | Path | Transaction | What drove it |
 | --- | --- | --- |
 | `pay.mjs` called against the live seller, no engine in the loop | [`d46d701a…`](https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837) | the buyer child directly: 402, badge read, sponsored transfer |
 | The engine's Guard approve card, drawn and pressed (the engine change came in #28) | [`2f264730…`](https://ccdexplorer.io/testnet/transaction/2f264730649000c47cc44fc2b768cf6d65ef399ab55dcf0cfc28de3b8976728f) | the press route spawning that same buyer child against the same live seller |
 | The same press again from the merged tree, `cb53766`, after #39's payer-account check landed | [`34f9dbaf…`](https://ccdexplorer.io/testnet/transaction/34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c) | `apps/engine/scripts/x402-live-press.ts` against a facilitator and seller freshly started from that tree, with `X402_PAYER_ACCOUNT` set to the payer and credential 1 declared |
-| The same press on `main`, `cfdee004` (`bfea179` plus the signer-shape fix), which is the tree the demo runs from | [`e5f859e6…`](https://ccdexplorer.io/testnet/transaction/e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213) | `apps/engine/scripts/x402-live-press.ts` against a facilitator and seller freshly started from that tree, with `X402_PAYER_ACCOUNT` set to the payer and credential 1 declared |
+| The same press again from the merged tree, `cfdee00`, the first with the payer-account check already in `main` | [`e5f859e6…`](https://ccdexplorer.io/testnet/transaction/e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213) | `apps/engine/scripts/x402-live-press.ts` against a facilitator and seller started from that tree; recorded as `mainPress` |
+| The rehearsal for the filmed press, from `5de0e34`, a tree byte-identical to `main` `18ef0d9` with #44's `trackSigner` in it | [`35efb1a5…`](https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c) | the same harness, run before Tobi films the beat, with balances read before and after; recorded as `rehearsalPress` |
 
-All four transferred 500,000 atomic CCD to the registry's `agentWallet`
-`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, all four from the payer credential
-`4NmiXhD…`, in all four the sender's cost was `0` and the sponsor `3YYMAmbz…` paid the
-network fee (`5373126`, `5380604`, `5421060` and `5492570` atomic CCD respectively, from each
-transaction's finalized summary). Three press records sit in
+All five transferred 500,000 atomic CCD to the registry's `agentWallet`
+`3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT`, all five from the payer credential
+`4NmiXhD…`, in all five the sender's cost was `0` and the sponsor `3YYMAmbz…` paid the
+network fee (`5373126`, `5380604`, `5421060` and `5835317` atomic CCD respectively, from
+each transaction's finalized summary). Four press records sit in
 `docs/x402-settlement-evidence.json`: `guardPress` for `2f264730…`, written from that run
 on 28 Nov and carried forward untouched by `settle-evidence.mjs`; `mergedPress` for
-`34f9dbaf…`, written from the merged-tree run on 29 Nov; and `mainPress` for `e5f859e6…`,
-written from `main` at `cfdee004` with its receipt, its block height, the card's drawn rows
-and its press lines, and the balances read back after it. The harness that drove all of
-them is now `apps/engine/scripts/x402-live-press.ts`, where it moved from
+`34f9dbaf…`, written from the merged-tree run on 29 Nov with its receipt, its block
+height and the three balances read back after it; `mainPress` for `e5f859e6…`, the same
+shape from `cfdee00`; and `rehearsalPress` for `35efb1a5…`, written on 3 Dec from a tree
+byte-identical to `main` `18ef0d9`. The harness that drove all four is now
+`apps/engine/scripts/x402-live-press.ts`, where it moved from
 `apps/engine/test/x402-live-press.test.ts` at `ddad443`, so the press can be run again
-from a checkout with the payer seed and the funded credential. `mergedPress` and
-`mainPress` are the two a reader should expect to reproduce: both were written from trees
-that carry the payer-account check, so credential 1 is accepted there rather than refused
-at boot, which is what the first press needed. `mainPress` is the one whose tree is `main`
-itself; the presses after it, in blocks `51616925` and `51617043` on 3 December, are
-counted from the account; #45 records the second as `rehearsalPress`, a rehearsal of the
-filmed beat, and leaves the first, `910da70c…`, without a record of its own.
+from a checkout with the payer seed and the funded credential. `rehearsalPress` is the
+record a reader should expect to reproduce: it was written from a tree byte-identical to
+`main`, so credential 1 is accepted there rather than refused at boot, which is what the
+first press needed, and it is the only record with a before-and-after balance reading
+taken in the same run — the payer fell by exactly the 500,000 it sent, the registry wallet
+rose by exactly 500,000, and the sponsor fell by 5,835,317, matching the fee in that
+transaction's receipt.
 
 `2f264730…` proves the press route reaches settlement; it has no balance table of its
 own, so the measured movement comes from the `pay.mjs` run. There,
@@ -209,14 +212,8 @@ That table is the `pay.mjs` run of 28 Nov and nothing wider. Both accounts have 
 since: after the merged-tree press on 29 Nov the payer reads `19957685591` and Guard's
 wallet `19784414010`, each exactly `4000000` atomic CCD from the after-payment column
 above. Read it as one run's before-and-after, not as the account's history;
-`docs/x402-settlement-evidence.json` carries the 28 Nov snapshot,
-`mergedPress.balancesAfter` the reading taken after the 29 Nov press, and
-`mainPress.balancesAfter` (`19957185591` for the payer) the reading after the press from
-`main`. Read on 3 December 2026,
-`curl -s https://wallet-proxy.testnet.concordium.com/v0/accBalance/4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe`
-returns `19956185591`, exactly `1000000` atomic CCD below that last reading — the price of
-the two presses in blocks `51616925` and `51617043`, so the payer's balance moved in step
-with the count each time.
+`docs/x402-settlement-evidence.json` carries the 28 Nov snapshot, and
+`mergedPress.balancesAfter` holds the reading taken after that last press.
 
 The transaction's own finalized summary isolates the fee: the sender's cost is `0` and the sponsor is charged `5373126` atomic CCD, which is exactly the sponsor's balance change. So the payer's balance fell by the price and not a unit more, and the sponsor's fall is a network fee, not a payment. The fee being larger than the price is a testnet energy-price fact, not a design choice; the sponsor is faucet-funded and the payer never needs CCD for gas.
 
@@ -387,6 +384,26 @@ node scripts/concordium/settle-evidence.mjs   # writes docs/x402-settlement-evid
 
 The provisioning script prints this block with the addresses it actually deployed,
 so a fresh state directory never inherits a previous proof's sponsor.
+
+### Recording a press that has already run
+
+`node scripts/concordium/settle-evidence.mjs --record-press <key> <capture.json>` writes
+one press record under that key at the top level of `docs/x402-settlement-evidence.json`
+and re-reads the chain for it. It never pays, so the press is recorded whenever it
+actually happened. The key must match `/^[a-z][A-Za-z]*Press$/` (`rehearsalPress`,
+`filmingPress`), the recorder refuses a key that already records a transaction — a second
+press goes under a new key, never over an old record — and it refuses to write anything
+unless all of its checks hold.
+
+The capture is the harness's own five lines (`card result:`, `card paid line:`,
+`card settlement:`, `explorer:`, `payer outcome:`) plus `ranAt`, `checkout`, `base`,
+`whyFix`, `exitCode`, and optional `what`/`stoodInFor` when a press needs to say in its own
+words what it was. Because the record is built from that file and from chain state, a
+press can be recorded after the fact: for a filmed press the five lines are on camera and
+the receipt, the fee and the counterparty come from the node afterwards, so only the
+provenance fields (`checkout`, `base`, `whyFix`) have to be written down from what the
+screen shows. `rehearsalPress` was recorded exactly this way, from a capture assembled out
+of the run's own log rather than written during it.
 
 ### The engine's side: two blocks, one contract
 
