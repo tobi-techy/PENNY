@@ -1,23 +1,23 @@
 {
-  "capturedAt": "2026-11-28T19:37:38.321Z",
+  "capturedAt": "2026-12-07T12:52:56.893Z",
   "network": "testnet",
   "chainId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
   "networkId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
   "seller": {
-    "origin": "http://localhost:4020",
+    "origin": "https://penny-x402-seller.fly.dev",
     "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
     "priceAtomic": "500000",
     "payToSource": "seller /health, resolved from the CIS-8004 agentWallet of Guard’s token"
   },
   "accounts": {
     "sponsor": {
-      "address": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
-      "explorer": "https://ccdexplorer.io/testnet/account/3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "address": "395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1",
+      "explorer": "https://ccdexplorer.io/testnet/account/395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1",
       "role": "facilitator fee sponsor; never the payer or the payee"
     },
     "payer": {
-      "address": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
-      "explorer": "https://ccdexplorer.io/testnet/account/4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "address": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
+      "explorer": "https://ccdexplorer.io/testnet/account/4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
       "role": "pays; owns the buyer agent token"
     },
     "payee": {
@@ -26,19 +26,19 @@
       "role": "Guard’s registry wallet"
     },
     "control": {
-      "address": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
-      "explorer": "https://ccdexplorer.io/testnet/account/3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "address": "39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG",
+      "explorer": "https://ccdexplorer.io/testnet/account/39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG",
       "role": "funded, no agent token: the badge gate must refuse it"
     }
   },
   "settlement": {
     "httpStatus": 200,
     "settled": true,
-    "transaction": "d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837",
-    "explorer": "https://ccdexplorer.io/testnet/transaction/d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837",
+    "transaction": "2367dc9e3b49770a788fb25a8760e178a49087c0474f835474c32f58565c680d",
+    "explorer": "https://ccdexplorer.io/testnet/transaction/2367dc9e3b49770a788fb25a8760e178a49087c0474f835474c32f58565c680d",
     "amountAtomic": "500000",
     "asset": "CCD",
-    "payer": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+    "payer": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
     "payee": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
     "payerCredential": 1,
     "response": {
@@ -51,16 +51,17 @@
         "Reviewed \"acme-ltd\" against the crew's standing policy.",
         "This is a demonstration review, not financial or legal advice."
       ],
-      "paidBy": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "paidBy": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
       "settledIn": "CCD on Concordium testnet",
       "registry": "https://agent-registry-mcp.concordium.com"
     },
     "exitCode": 0,
     "receipt": {
-      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "state": "finalized",
+      "sender": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
       "senderCost": "0",
-      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
-      "sponsorCost": "5373126",
+      "sponsor": "395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1",
+      "sponsorCost": "6649716",
       "energyCost": "635",
       "transactionType": "transfer",
       "transfer": {
@@ -71,25 +72,25 @@
   },
   "balances": {
     "before": {
-      "sponsor": "19973124820",
-      "payer": "19962185591",
-      "payee": "19779914010",
+      "sponsor": "19986700568",
+      "payer": "19954871018",
+      "payee": "19786914010",
       "control": "20000000000"
     },
     "afterSettlement": {
-      "sponsor": "19967751694",
-      "payer": "19961685591",
-      "payee": "19780414010",
+      "sponsor": "19980050852",
+      "payer": "19954371018",
+      "payee": "19787414010",
       "control": "20000000000"
     },
     "afterRefusal": {
-      "sponsor": "19967751694",
-      "payer": "19961685591",
-      "payee": "19780414010",
+      "sponsor": "19980050852",
+      "payer": "19954371018",
+      "payee": "19787414010",
       "control": "20000000000"
     },
     "settlementDelta": {
-      "sponsor": "-5373126",
+      "sponsor": "-6649716",
       "payer": "-500000",
       "payee": "500000",
       "control": "0"
@@ -102,18 +103,20 @@
     }
   },
   "refusal": {
-    "payer": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+    "payer": "39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG",
     "httpStatus": 403,
-    "settled": false,
-    "error": "{\"error\":\"verified_badge_required\",\"message\":\"This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.\",\"payer\":\"3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA\",\"how\":\"https://agent-registry.concordium.com/\",\"detail\":{\"valid\":0,\"agen",
+    "settled": null,
+    "transaction": null,
+    "error": "payment outcome unknown: the seller answered HTTP 403 with no settlement header after the payment was signed",
     "response": {
       "error": "verified_badge_required",
-      "message": "This agent only sells to agents that carry a Verified by Concordium badge, so a verified human stands behind the buyer.",
-      "payer": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "message": "This agent only sells to agents registered with a valid Verified by Concordium badge in the Concordium agent registry, so a registered, badged agent stands behind the buyer.",
+      "payer": "39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG",
       "how": "https://agent-registry.concordium.com/",
       "detail": {
         "valid": 0,
-        "agents": 0
+        "agents": 0,
+        "checkedAt": "2026-12-07T12:52:55.787Z"
       }
     },
     "exitCode": 1
@@ -189,7 +192,11 @@
       "result": "Paid the other agent",
       "paid": "0.5 CCD",
       "settlement": "34f9dbafe6a6c6330a2003b03400659cf982ed458672783560e9a13fcb7a443c",
-      "states": ["ready", "approving", "done"]
+      "states": [
+        "ready",
+        "approving",
+        "done"
+      ]
     },
     "cardStates": "Code-derived, not printed by this run's log, which records the finished card: the approval row is claimed ready, then approving, then done (apps/engine/src/cards/actions.ts:288), the mid-press row is pinned as approving by apps/engine/test/concordium-trust.test.ts, and every state change is pushed to the transport as an in-place edit whose approving bubble reads 'approving…' (apps/engine/src/cards/sender.ts:378). The harness's transport is a plain FakeMessaging in a space that is not a /demo session, so editCard is not a no-op for it. Over /demo the port's editCard is an empty method (apps/engine/src/ports/demo-messaging.ts:66), so a /demo viewer sees the ready card and then the done card, with no approving state in between.",
     "sellerSelfGate": "[01:19:51] badge gate: 4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe -> verified (1 agents)",
@@ -242,7 +249,11 @@
       "paid": "0.5 CCD",
       "paidAtomic": "500000",
       "settlement": "e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213",
-      "states": ["ready", "approving", "done"],
+      "states": [
+        "ready",
+        "approving",
+        "done"
+      ],
       "statesSource": "ready, approving, done come from the press handler and the card repository (apps/engine/src/cards/actions.ts); this run proves the last of them, because the harness asserts row.state === \"done\" and the printed result line is the done title. The mid-press state is not printed by any surface."
     },
     "balancesAfter": {
@@ -257,77 +268,6 @@
       "card settlement: e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213",
       "explorer: https://ccdexplorer.io/testnet/transaction/e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213",
       "payer outcome: {\"status\":\"settled\",\"price\":\"0.5\",\"payee\":\"3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT\",\"txHash\":\"e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213\",\"explorerUrl\":\"https://ccdexplorer.io/testnet/transaction/e5f859e608004896bdf6800eedf1c62a07aee07f85db842c27e52138dd70d213\"}"
-    ],
-    "pressExitCode": 0,
-    "payeeSawSettlement": true,
-    "checks": {
-      "finalized": true,
-      "payerChargedThePrice": true,
-      "payerIsNotPayee": true,
-      "paidTheSellerItQuoted": true,
-      "sponsorPaidTheFee": true,
-      "cardMatchesChain": true,
-      "payeeHasTheTransaction": true,
-      "pressSucceeded": true
-    }
-  },
-  "rehearsalPress": {
-    "what": "The approve press from the shipped tree alone: main 18ef0d9, checkout 5de0e34, with nothing unmerged in the path. apps/engine/scripts/x402-live-press.ts drew the card, the press ran the shipping handler, the quote came over HTTP from a seller started from that tree, the engine spawned services/x402/src/pay.mjs, which read the payee badge, signed a sponsored transfer and settled. This is the rehearsal of the filmed demo beat, run to prove the beat works before Tobi records it; the filmed press is a later, separate record.",
-    "stoodInFor": "Everything off the payment path, as in guardPress and mergedPress: the message transport was an in-memory port instead of the deployed transport, the database was in-process PGlite instead of Postgres, and FakeChain, FakeInvest, FakeMarket and FakeEmbedder stood in for the chain, market and embedding ports. The quote, the registry badge read, the payer child and the settlement were real.",
-    "ranAt": "2026-12-03T10:20:01Z",
-    "checkout": "5de0e34dad3cfe55fdb00186307c2ef17d98c09b",
-    "baseCheckout": "18ef0d9c507a2e3df92cc963c6d8eb05ea8f5cb7",
-    "whyNotJustBase": "None: the tree this press ran on is main itself. #44 merged the signer-shape fix (trackSigner in services/x402/src/shared.mjs) into main at 18ef0d9, so pay.mjs now hands web-sdk a signer with sign(digest) on it and the press needs no change on the payment path. The checkout 5de0e34 is byte-identical to origin/main 18ef0d9: git diff --stat between them is empty.",
-    "transaction": "35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
-    "explorer": "https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
-    "blockHeight": 51617043,
-    "blockTime": "2026-12-03T10:20:08.605Z",
-    "submissionStatus": {
-      "amount": "500000",
-      "cost": "0",
-      "outcome": "success",
-      "sender": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
-      "status": "finalized",
-      "to": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
-      "blockHash": "113a2c9c526695af6bc4bd562d00e728dd591aea6dcc9b6ec2ae1afd8bccbda4",
-      "sponsor": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
-      "sponsorCost": "5835317",
-      "energyCost": "635"
-    },
-    "sellerAtPress": {
-      "origin": "http://localhost:4020",
-      "payTo": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
-      "priceAtomic": "500000",
-      "readAt": "2026-12-03T10:21:19.448Z",
-      "note": "read from the running seller while the press record was assembled; the transfer below names the same payee"
-    },
-    "payeeBadge": {
-      "token": "JyP9WeDVZoYEmqQfdWWtd",
-      "state": "valid",
-      "wallet": "3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT",
-      "readByPayer": "proved by the press itself: the payee gate refuses a 402 whose badge is not valid before the scheme signs (services/x402/src/payee-gate.mjs), so a settled transfer means the payer's own read returned valid",
-      "readBySeller": "2026-12-03T10:19:45.269Z, seller startup line in the same press window (badge gate verified the payer at 10:20:05.589Z, settled at 10:20:11.167Z)"
-    },
-    "card": {
-      "result": "Paid the other agent | settled.",
-      "paid": "0.5 CCD",
-      "paidAtomic": "500000",
-      "settlement": "35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
-      "states": ["ready", "approving", "done"],
-      "statesSource": "ready, approving, done come from the press handler and the card repository (apps/engine/src/cards/actions.ts); this run proves the last of them, because the harness asserts row.state === \"done\" and the printed result line is the done title. The mid-press state is not printed by any surface."
-    },
-    "balancesAfter": {
-      "sponsor": "19907492658",
-      "payer": "19956185591",
-      "payee": "19785914010",
-      "control": "20000000000"
-    },
-    "pressLines": [
-      "card result: Paid the other agent | settled.",
-      "card paid line: 0.5 CCD",
-      "card settlement: 35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
-      "explorer: https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c",
-      "payer outcome: {\"status\":\"settled\",\"price\":\"0.5\",\"payee\":\"3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT\",\"txHash\":\"35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c\",\"explorerUrl\":\"https://ccdexplorer.io/testnet/transaction/35efb1a55b33a8cbaef5794db0ad74b8265fd6049657ee8df941e7a52e6b038c\"}"
     ],
     "pressExitCode": 0,
     "payeeSawSettlement": true,

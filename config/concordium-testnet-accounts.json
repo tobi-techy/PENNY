@@ -1,7 +1,7 @@
 {
   "network": "testnet",
   "chainId": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
-  "generatedAt": "2026-11-28T19:29:33.999Z",
+  "generatedAt": "2026-12-07T12:33:49.165Z",
   "note": "Public facts only: addresses, credential numbers and transaction hashes. Key material stays outside the repo, in CONCORDIUM_STATE_DIR. Regenerate with: CONCORDIUM_STATE_DIR=<dir> node scripts/concordium/provision-testnet.mjs accounts",
   "identity": {
     "ipIdentity": 0,
@@ -13,52 +13,52 @@
       "role": "sponsor",
       "purpose": "facilitator fee payer; sponsors the transfer it verifies",
       "credential": 0,
-      "address": "3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
-      "credentialTx": "b063677c79c7d344c5b896ca640818401b4272e2f75f0fd1e2aac49da5b971cd",
-      "credentialExplorer": "https://ccdexplorer.io/testnet/transaction/b063677c79c7d344c5b896ca640818401b4272e2f75f0fd1e2aac49da5b971cd",
-      "accountExplorer": "https://ccdexplorer.io/testnet/account/3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9",
+      "address": "395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1",
+      "credentialTx": "458817ccc7de5dfa1fb67eb6b367d31389c6db6a08ba190f1ff71c303c229f4a",
+      "credentialExplorer": "https://ccdexplorer.io/testnet/transaction/458817ccc7de5dfa1fb67eb6b367d31389c6db6a08ba190f1ff71c303c229f4a",
+      "accountExplorer": "https://ccdexplorer.io/testnet/account/395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1",
       "balanceAtomic": "20000000000",
-      "faucetFundedAt": "2026-11-28T19:29:35.119Z"
+      "faucetFundedAt": "2026-12-07T12:34:11.642Z"
     },
     "payer": {
       "role": "payer",
       "purpose": "the agent that pays; owns the buyer agent token",
       "credential": 1,
-      "address": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
-      "credentialTx": "dd1588bec5ed63971d7b909aeeeab85ab749abed13cf9ddbb74f3b0799ab34fd",
-      "credentialExplorer": "https://ccdexplorer.io/testnet/transaction/dd1588bec5ed63971d7b909aeeeab85ab749abed13cf9ddbb74f3b0799ab34fd",
-      "accountExplorer": "https://ccdexplorer.io/testnet/account/4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
+      "address": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
+      "credentialTx": "2c9a31d41b496d065eecad278140f681a277f3af378818fb260abd834de9c8ec",
+      "credentialExplorer": "https://ccdexplorer.io/testnet/transaction/2c9a31d41b496d065eecad278140f681a277f3af378818fb260abd834de9c8ec",
+      "accountExplorer": "https://ccdexplorer.io/testnet/account/4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
       "balanceAtomic": "20000000000",
-      "faucetFundedAt": "2026-11-28T19:29:35.388Z"
+      "faucetFundedAt": "2026-12-07T12:34:22.016Z"
     },
     "control": {
       "role": "control",
       "purpose": "funded but no agent token; proves the badge gate refuses",
       "credential": 2,
-      "address": "3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
-      "credentialTx": "aaf9a3df4b3a98c64f2fa513acbc35cefc7091a0ade6043b6cedd6ac95c79127",
-      "credentialExplorer": "https://ccdexplorer.io/testnet/transaction/aaf9a3df4b3a98c64f2fa513acbc35cefc7091a0ade6043b6cedd6ac95c79127",
-      "accountExplorer": "https://ccdexplorer.io/testnet/account/3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA",
+      "address": "39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG",
+      "credentialTx": "da6e2235398e398ff401f7ab90b25dba247f7e3ecd80766c1eda76f4a88574bf",
+      "credentialExplorer": "https://ccdexplorer.io/testnet/transaction/da6e2235398e398ff401f7ab90b25dba247f7e3ecd80766c1eda76f4a88574bf",
+      "accountExplorer": "https://ccdexplorer.io/testnet/account/39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG",
       "balanceAtomic": "20000000000",
-      "faucetFundedAt": "2026-11-28T19:29:35.769Z"
+      "faucetFundedAt": "2026-12-07T12:34:33.342Z"
     }
   },
   "buyerAgent": {
     "slug": "buyer",
     "name": "Penny Testnet Buyer",
     "ownerRole": "payer",
-    "ownerAccount": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe",
-    "tokenId": "1560",
-    "tokenIdHex": "1806000000000000",
-    "badge": "JyP9ULhEh2TBwC1YG3JdN",
-    "cardUrl": "https://raw.githubusercontent.com/tobi-techy/penny/x402-settlement-proof/agents/buyer/agent-card.json",
-    "cardSha256": "e606b1250d994e6b86e2c427f744d67de6240f8ba0a204b0c09f27c6a2f705fa",
-    "registerTx": "045a531139728416851e956637b33d52f69d43c526fbb9acaad33a1b3bea7136",
-    "registerExplorer": "https://ccdexplorer.io/testnet/transaction/045a531139728416851e956637b33d52f69d43c526fbb9acaad33a1b3bea7136",
-    "pinTx": "1e864c83617dc6cf5ef90744771ba28927ba2e72f40863d6a22095d59671f7c5",
-    "pinExplorer": "https://ccdexplorer.io/testnet/transaction/1e864c83617dc6cf5ef90744771ba28927ba2e72f40863d6a22095d59671f7c5",
-    "badgeCheckUrl": "https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9ULhEh2TBwC1YG3JdN?network=testnet",
+    "ownerAccount": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH",
+    "tokenId": "1959",
+    "tokenIdHex": "a707000000000000",
+    "badge": "JyP9X3DMGueznKnDiMa2N",
+    "cardUrl": "https://raw.githubusercontent.com/tobi-techy/penny/droid/add-concordium/agents/buyer/agent-card.json",
+    "cardSha256": "68c333c5c61bf388a91c0259bc6594652ac12bbc3ae7a02cf7d259e7362e795c",
+    "registerTx": "4356366d3c8a1f405abf4966ad6daf3222dee389086db26b27fa31fc8fa42131",
+    "registerExplorer": "https://ccdexplorer.io/testnet/transaction/4356366d3c8a1f405abf4966ad6daf3222dee389086db26b27fa31fc8fa42131",
+    "pinTx": "e24dedd8482c1378781b65a4bb2483340335a8d4f8ec60e17ab5d74a464f8760",
+    "pinExplorer": "https://ccdexplorer.io/testnet/transaction/e24dedd8482c1378781b65a4bb2483340335a8d4f8ec60e17ab5d74a464f8760",
+    "badgeCheckUrl": "https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9X3DMGueznKnDiMa2N?network=testnet",
     "badgeValid": true,
-    "checkedAt": "2026-11-28T19:31:56.760Z"
+    "checkedAt": "2026-12-07T12:40:28.413Z"
   }
 }

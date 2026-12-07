@@ -118,6 +118,17 @@ Steps 1–2 are the ones that turn the rubric from 2-of-3 into 3-of-3. Step 3 is
 
 The failure mode is a bolted-on payment demo that a judge reads as decorative — traffic in test tokens that proves a loop closed, not a payment. The defence is the coupling: the payment is only possible because the registry supplied the address and only permitted because the badge check passed. If a version of this can run with those two steps deleted, it is not deep enough.
 
+## Deployed, 7 Dec 2026
+
+The seller and the facilitator run publicly on Fly: `https://penny-x402-seller.fly.dev` (`/guard/review`, `/health`, `/badge`) and `https://penny-x402-facilitator.fly.dev` (`/health`, `/supported`). Both name sponsor `395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1`; the 402 names `payTo 3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT` and that same `feePayer`. `node scripts/check-x402-public.mjs https://penny-x402-seller.fly.dev` reads both the quote and the `403 verified_badge_required` refusal.
+
+Two faults surfaced only once a real buyer paid a deployed seller, and both are fixed:
+
+- the image baked a `config/concordium-testnet-accounts.json` that still named the previous identity's sponsor, so the facilitator refused to start against its own seed; the config now travels with the image;
+- `services/x402/src/fee-cap.mjs` read the declared energy at `paymentPayload.payload.signedTransaction.header.energy`, a field the Concordium SDK never writes, so every real payment was refused `{"error":"energy_unreadable"}`. The SDK writes `header.executionEnergyAmount`; #51 reads it, keeps `energy` as a fallback, and pins the test fixture to the payload captured from a live 402.
+
+With both in place a public settlement completed end to end: `node src/pay.mjs https://penny-x402-seller.fly.dev/guard/review?topic=acme-ltd` returned `200`, tx [`37fd6ceb…469`](https://ccdexplorer.io/testnet/transaction/37fd6ceb6be790cc4d96e4a139c4a00794cbc13f65ec08931c75185dc6e23469), payer cost `0`, sponsor charged `6,649,716`. `scripts/concordium/settle-evidence.mjs` then rewrote `docs/x402-settlement-evidence.json` from chain state against the new seed: settlement tx [`2367dc9e…0d`](https://ccdexplorer.io/testnet/transaction/2367dc9e3b49770a788fb25a8760e178a49087c0474f835474c32f58565c680d), balances before and after (payer `19954871018` → `19954371018`, payee `19786914010` → `19787414010`, sponsor `19986700568` → `19980050852`, control unchanged), the refusal, and all ten `checks` true.
+
 ## Build status, 28 Nov 2026
 
 Built in `services/x402/`, outside the Bun workspace so it can carry `@concordium/web-sdk` 12 without disturbing the 9.2.0 pin the registration scripts depend on. Provisioning is `scripts/concordium/provision-testnet.mjs`. The settlement numbers below are written by `scripts/concordium/settle-evidence.mjs` against the live stack and checked into `docs/x402-settlement-evidence.json`, beside a `guardPress` record that script carries forward untouched: that one was written by hand from a press run, and nothing in the repo reproduces it. The script reads that record before it pays anything and stops on a file it cannot parse, so a conflicted merge cannot cost a capture or the record.
@@ -125,7 +136,7 @@ Built in `services/x402/`, outside the Bun workspace so it can carry `@concordiu
 | Piece | State |
 | --- | --- |
 | Identity and accounts (`provision-testnet.mjs accounts`) | Working: one verified identity, three credentials, each faucet-funded to 20,000 CCD |
-| Buyer agent token (`provision-testnet.mjs buyer`) | Live: token `1560`, badge `JyP9ULhEh2TBwC1YG3JdN`, owned by the paying account |
+| Buyer agent token (`provision-testnet.mjs buyer`) | Live: token `1560`, badge `JyP9ULhEh2TBwC1YG3JdN`, owned by the paying account — superseded on 7 December by token `1959`, badge `JyP9X3DMGueznKnDiMa2N`, owned by payer `4pdTMhHL…oyBqH` (see above) |
 | Self-hosted facilitator (`src/facilitator.mjs`) | Working: settles, and refuses to start unless the sponsor address is the account its seed actually controls |
 | Badge-gated seller (`src/server.mjs`) | Working: `payTo` resolved from the registry, 403 `verified_badge_required` for an unbadged payer |
 | Paying agent (`src/pay.mjs`) | Working: settles a sponsored transfer and prints one JSON object with a chain-read receipt |
@@ -538,6 +549,9 @@ and the 402, and the accepting terms matched health field for field. Set
 `PENNY_X402_PUBLIC_URL` on the host and run
 `node scripts/check-x402-public.mjs https://x402.example.dev` from anywhere that
 can reach it.
+
+The hosted pair sets it to `https://penny-x402-seller.fly.dev`, and that is what
+its 402 names today.
 
 The facilitator enforces a fee bound the seller's price does not imply, and
 publishes it on `/health`: `maxEnergyPerSettlement` (default 2000 NRG, ≈16.9 CCD
