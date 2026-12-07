@@ -58,6 +58,8 @@ curl -s https://penny-passport.vercel.app/agents/index.json \
 # 4
 ```
 
+**And one a judge can pay attention to from anywhere: the x402 seller is deployed.** `curl -s -D- -o /dev/null 'https://penny-x402-seller.fly.dev/guard/review?topic=acme-ltd'` answers `402` with the price, Guard's on-chain wallet as `payTo` and the sponsor as `feePayer` in the base64 `payment-required` header; `curl -s https://penny-x402-facilitator.fly.dev/health` names the same sponsor and the testnet chain. A real payment settled against that public pair on 7 December 2026, tx `2367dc9e3b49770a788fb25a8760e178a49087c0474f835474c32f58565c680d`, the payer's cost `0` and the sponsor charged `6,649,716`; `docs/x402-settlement-evidence.json` holds that record, its balances before and after, and the `403 verified_badge_required` refusal beside it.
+
 Command 2's `token_id` comes back as `1169` and `status` as `Active`, with fourteen of its fifteen sub-checks `true` (the fifteenth reports `badge_embedding: extension`) — including `hash_matches_on_chain`, `owner_matches`, `contracts_match` and `verify_url_matches`.
 
 **What holds it**
