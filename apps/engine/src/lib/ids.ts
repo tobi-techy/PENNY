@@ -11,6 +11,7 @@ export type IdPrefix =
   | 'led'
   | 'gdc'
   | 'atch'
+  | 'agep'
   | 'evt'
   | 'bil'
   | 'cmt'

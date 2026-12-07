@@ -15,6 +15,17 @@ public indirect enum JSONValue: Equatable, Sendable {
         return nil
     }
 
+    /// A number as it parsed. Never an amount: money travels as a string of base units.
+    public var numberValue: Double? {
+        if case let .number(n) = self { return n }
+        return nil
+    }
+
+    public var boolValue: Bool? {
+        if case let .bool(b) = self { return b }
+        return nil
+    }
+
     public var objectValue: [String: JSONValue]? {
         if case let .object(o) = self { return o }
         return nil

@@ -1,6 +1,6 @@
 # Penny on Concordium: accountability layer plan
 
-Status: **plan plus a completed registration spike**. The four badges are live on testnet. The engine has a read-only `verify_agent` tool (off by default, `CONCORDIUM_VERIFY=on` turns it on) and public passport pages at `/agents`. Approval-card facts are still open; Penny's operator NEAR key is bound through CIS-8 on testnet and reads back `Active` (§5.3). This document does not change `ARCHITECTURE.md` or `SECURITY.md`. If implementation would change either contract, propose that doc change first.
+Status: **plan plus a completed registration spike**. The four badges are live on testnet. The engine has a read-only `verify_agent` tool (off by default, `CONCORDIUM_VERIFY=on` turns it on) and public passport pages at `/agents`. The engine also verifies a Concordium ID age proof before it pays another agent (Verify and Access, §8.1): the challenge comes from the engine, the proof is made on the device with the payer's credential, and the verifier reads the commitments on chain, so the engine learns a range and never a birth date. Nothing pays without a proof that still stands. Approval-card facts are still open; Penny's operator NEAR key is bound through CIS-8 on testnet and reads back `Active` (§5.3). This document does not change `ARCHITECTURE.md` or `SECURITY.md`. If implementation would change either contract, propose that doc change first.
 
 Hackathon: Concordium Trusted Agents (Encode Club), build window 19 Nov to 9 Dec 2026.
 Decision: NEAR remains the money rail. Concordium is the identity and accountability rail.
@@ -295,6 +295,22 @@ Demo flow:
 5. If the verdict is `unavailable`, Penny says it could not check and links the raw `verifyUrl`.
 
 Phase 1 is informational. Phase 2, if time: when a badge is explicitly claimed for a counterparty, block an approval on `invalid` or `revoked`, and warn but allow on `unavailable`. The badge is not a security control for the user's funds; the NEAR recipient and Face ID still are.
+
+### 8.1 Proving you are over 18, before any peer payment
+
+Paying another agent is the one thing in Penny a stranger's identity decides, so it is behind a Verify and Access step: the person proves with their Concordium ID that they are over 18, and the engine learns nothing else about them. Three steps, two of them signed by the device:
+
+1. `POST /v1/me/age/challenge` `{accountId, timestamp, did, signature}`. The device signs `penny-age:challenge:v1:<accountId>:<did>:<timestamp>`. The engine draws 32 random bytes, computes `upper` from `AGE_MIN` and its own clock, stores the challenge against the user and that DID for ten minutes, and answers `{challenge, minAge, network, upper, request, expiresAt}` where `request` is the `AgeProofRequest` the verifier expects.
+2. The device builds the proof with the SDK's `createWeb3IdProof`: the commitment statement is `dob in [AGE_FLOOR, upper]` on the DID's credential, and the proof reveals the range, not the date. The credential secret never leaves the device.
+3. `POST /v1/me/age/verify` `{accountId, timestamp, signature, challenge, presentation}`, signed over `penny-age:verify:v1:<accountId>:<challenge>:<timestamp>`. The engine claims the challenge, spawns `services/x402/src/age-verify.mjs` on Node — Bun cannot load `@concordium/web-sdk` 12 — and writes a row only on `ok: true`. `validUntil` is 30 days from the proof, read from `AGE_PROOF_TTL_MS`.
+
+What the engine holds afterwards is `{did, credId, account, range, minAge, network, validUntil}`. No attribute value, no date of birth, no seed, nothing an attestation could be replayed from. The proof is checked against the commitments the credential published on chain, not against a field the device sends, so a self-signed credential with no issuance behind it fails.
+
+The press reads `age_proofs` at press time rather than trusting the card, so a card drawn before a proof verified cannot pass on a later proof, and a proof that ran out between drawing and pressing is refused with `your proof that you are over 18 has run out`. The refusal keeps the card pressable: proving the age again and pressing once more is the whole retry. Absent a proof the gate refuses every peer payment, and the sentence names the step rather than the cause, because the verifier does not know the cause either.
+
+Fail-closed, and only on testnet: a verifier that cannot start, times out after 120 seconds, exits without a line, or answers for another DID, another bound, another age, or another network is a refusal, and the reason lands in the log without an attribute value. A build on mainnet refuses the step by name instead of pretending. The engine compares `upper` with the bound it stored and refuses a mismatch, which is what a year rollover between minting and verifying looks like.
+
+The iOS half is `ios/PennyKit/Sources/PennyCore/AgeProof.swift`: the two signed messages, a strict challenge parse, an `AgeProver` seam the app fills with `createWeb3IdProof`, and a validator that refuses a presentation answering another challenge or a DID on another network. **It has never been compiled**, because this machine has no Swift toolchain and no Concordium SDK adapter for `ios/`; the wire shape is pinned by `services/x402/test/age-proof.mjs` and the six schema tests in `packages/shared/test/schemas.test.ts`, and the device build, the Face ID prompt and the proof itself are unproven until someone builds it on a Mac.
 
 ## 9. Privacy and security boundaries
 

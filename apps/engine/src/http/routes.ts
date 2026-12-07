@@ -1,6 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
+  AGE_MIN,
+  AGE_PROOF_TTL_MS,
+  AgeChallengeBody,
+  AgeChallengeResponse,
+  AgeProofRequest,
+  AgeVerifyBody,
+  AgeVerifyResponse,
   ApprovalId,
+  ageChallengeMessage,
+  ageStatement,
+  ageUpperBound,
+  ageVerifyMessage,
   CardPressBody,
   DeclineBody,
   deviceRevokeMessage,
@@ -45,6 +56,10 @@ export type RouteDeps = {
   approvalLimiter: RateLimiter;
   /** NEAR AI TEE attestation gate; absent = NEARAI_ATTESTATION off. */
   privacy?: PrivacyGate;
+  /** Age proofs: the challenge this build minted and the answer it accepted. */
+  ageProofs: import('../repo/age.ts').AgeProofsRepo;
+  /** The Node verifier; absent = proving an age is not available on this build. */
+  ageVerify?: import('../x402/age.ts').AgeVerifier;
   log: Logger;
 };
 
@@ -438,6 +453,119 @@ export function buildRoutes(d: RouteDeps): Hono<{ Variables: AppVars }> {
       blockNewRecipientsOverUsd: body.blockNewRecipientsOverUsd,
     });
     return c.json({ policy });
+  });
+
+  // ---- age proof: the gate on paying another agent ----
+  //
+  // Two steps, both device-signed, both on the approval limiter. The challenge is
+  // 32 bytes this build draws and stores against the user and the DID the device
+  // names; the verify step hands the presentation back and only a passing proof
+  // writes a row that the payment gate reads. Nothing here is model-callable and
+  // no attribute value is logged or stored: `dob` never leaves the proof.
+  const AGE_CHALLENGE_TTL_MS = 10 * 60_000;
+
+  r.post('/v1/me/age/challenge', approvalsRL, async (c) => {
+    const raw = await c.req.text();
+    const body = parseJson(AgeChallengeBody, raw);
+    if (!body) return c.json({ error: 'bad_request' }, 400);
+    const auth = await verifyDeviceSigned(
+      body.accountId,
+      body.timestamp,
+      body.signature,
+      ageChallengeMessage(body.accountId, body.did, body.timestamp),
+      body.appAssertion,
+    );
+    if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    if (!d.ageVerify) return c.json({ error: 'age_not_configured' }, 503);
+    const unavailable = d.ageVerify.missing();
+    if (unavailable) return c.json({ error: 'age_unavailable', why: unavailable }, 503);
+
+    const now = new Date();
+    const challenge = randomBytes(32).toString('hex');
+    const upper = ageUpperBound(now, AGE_MIN);
+    const expiresAt = new Date(now.getTime() + AGE_CHALLENGE_TTL_MS);
+    const request = AgeProofRequest.parse({
+      challenge,
+      credentialStatements: [{ id: body.did, statement: ageStatement(now, AGE_MIN) }],
+    });
+    await d.ageProofs.issue({
+      userId: auth.userId,
+      did: body.did,
+      challenge,
+      upper,
+      minAge: AGE_MIN,
+      expiresAt,
+    });
+    d.log.info({ minAge: AGE_MIN }, 'age challenge minted');
+    return c.json(
+      AgeChallengeResponse.parse({
+        challenge,
+        minAge: AGE_MIN,
+        network: d.ageVerify.network,
+        upper,
+        request,
+        expiresAt: expiresAt.toISOString(),
+      }),
+    );
+  });
+
+  r.post('/v1/me/age/verify', approvalsRL, async (c) => {
+    const raw = await c.req.text();
+    const body = parseJson(AgeVerifyBody, raw);
+    if (!body) return c.json({ error: 'bad_request' }, 400);
+    const auth = await verifyDeviceSigned(
+      body.accountId,
+      body.timestamp,
+      body.signature,
+      ageVerifyMessage(body.accountId, body.challenge, body.timestamp),
+      body.appAssertion,
+    );
+    if (!auth) return c.json({ error: 'unauthorized' }, 401);
+    if (!d.ageVerify) return c.json({ error: 'age_not_configured' }, 503);
+    const unavailable = d.ageVerify.missing();
+    if (unavailable) return c.json({ error: 'age_unavailable', why: unavailable }, 503);
+
+    const now = new Date();
+    const claimed = await d.ageProofs.claim({
+      userId: auth.userId,
+      challenge: body.challenge,
+      now,
+    });
+    if (!claimed) {
+      // Unknown, another user's, already used, already refused, or expired: one
+      // answer for all of them, because telling them apart tells an attacker what
+      // a challenge they do not own looks like.
+      return c.json({ error: 'not_verified', why: 'the proof did not verify' }, 400);
+    }
+
+    const outcome = await d.ageVerify.verify({
+      did: claimed.did,
+      challenge: body.challenge,
+      upper: claimed.upper,
+      presentation: body.presentation,
+    });
+    if (!outcome.ok) {
+      await d.ageProofs.markRefused({ challenge: body.challenge, reason: outcome.reason, now });
+      return c.json({ error: 'not_verified', why: outcome.reason }, 400);
+    }
+
+    const validUntil = new Date(now.getTime() + AGE_PROOF_TTL_MS);
+    await d.ageProofs.markVerified({
+      challenge: body.challenge,
+      account: outcome.account,
+      range: outcome.range,
+      validUntil,
+      now,
+    });
+    d.log.info({ minAge: outcome.minAge }, 'age proof accepted');
+    return c.json(
+      AgeVerifyResponse.parse({
+        ok: true,
+        minAge: outcome.minAge,
+        range: outcome.range,
+        validUntil: validUntil.toISOString(),
+      }),
+    );
   });
 
   r.post('/v1/me/approvals', approvalsRL, async (c) => {
