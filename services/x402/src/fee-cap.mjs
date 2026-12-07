@@ -103,9 +103,7 @@ export function declaredEnergy(paymentPayload) {
   const header = paymentPayload?.payload?.signedTransaction?.header;
   const raw = header?.executionEnergyAmount ?? header?.energy;
   if (raw === undefined || raw === null || raw === '') {
-    throw new Error(
-      'payment payload carries no signedTransaction.header.executionEnergyAmount',
-    );
+    throw new Error('payment payload carries no signedTransaction.header.executionEnergyAmount');
   }
   const text = typeof raw === 'number' ? String(raw) : raw;
   if (typeof text !== 'string' || !/^\d+$/.test(text.trim())) {
