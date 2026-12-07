@@ -27,20 +27,29 @@ import {
   sponsorFeeGate,
 } from '../src/fee-cap.mjs';
 
-/** The sponsored transfer as the recorded settle carried it, trimmed to the header. */
+/**
+ * A sponsored transfer as the payer's client emits it, trimmed to the header.
+ *
+ * `executionEnergyAmount` is the field the Concordium SDK serialises; the payload
+ * shape is the one captured from `src/pay.mjs` against a 402 shim.
+ */
 function payloadWithEnergy(energy) {
   return {
-    x402Version: 1,
+    x402Version: 2,
     accepted: { scheme: 'exact', network: 'ccd:4221332d34e1694168c2a0c0b3fd0f27' },
     payload: {
       signedTransaction: {
         version: 1,
         header: {
-          sender: '4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe',
+          sender: '4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH',
           expiry: 1_800_000_000,
-          energy,
+          executionEnergyAmount: energy,
+          numSignatures: 1,
           nonce: 7,
-          sponsor: { address: '3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9' },
+          sponsor: {
+            account: '395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1',
+            numSignatures: 1,
+          },
         },
         payload: { type: 'transfer', amount: '500000' },
         signatures: {},
@@ -108,10 +117,18 @@ test('a configured ceiling is read exactly', () => {
 test('the declared energy is read from the transaction, as string or number', () => {
   assert.equal(declaredEnergy(payloadWithEnergy('635')), 635n);
   assert.equal(declaredEnergy(payloadWithEnergy(635)), 635n);
-  assert.throws(() => declaredEnergy(payloadWithEnergy(undefined)), /header\.energy/);
+  assert.throws(() => declaredEnergy(payloadWithEnergy(undefined)), /executionEnergyAmount/);
   assert.throws(() => declaredEnergy(payloadWithEnergy('12a')), /whole NRG/);
-  assert.throws(() => declaredEnergy({}), /header\.energy/);
-  assert.throws(() => declaredEnergy(null), /header\.energy/);
+  assert.throws(() => declaredEnergy({}), /executionEnergyAmount/);
+  assert.throws(() => declaredEnergy(null), /executionEnergyAmount/);
+});
+
+test('the energy-only header spelling of an earlier draft is still read', () => {
+  const payload = payloadWithEnergy(635);
+  const { header } = payload.payload.signedTransaction;
+  header.energy = header.executionEnergyAmount;
+  delete header.executionEnergyAmount;
+  assert.equal(declaredEnergy(payload), 635n);
 });
 
 test('a normal transfer is sponsored', () => {
