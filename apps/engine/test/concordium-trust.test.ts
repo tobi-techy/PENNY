@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ConcordiumClient } from '@penny/concordium';
+import {
+  AGE_FLOOR,
+  AGE_MIN,
+  ageChallengeMessage,
+  ageVerifyMessage,
+  planApprovalMessage,
+} from '@penny/shared';
+import { sql } from 'drizzle-orm';
 import type { ServiceQuote } from '../src/brain/x402.ts';
 import { isAccountAddress, trustAsk } from '../src/concordium/intents.ts';
 import { TrustSurface } from '../src/concordium/trust.ts';
@@ -8,9 +16,11 @@ import { handleInbound } from '../src/inbound.ts';
 import { sha256Hex } from '../src/lib/crypto.ts';
 import { createLogger } from '../src/lib/logger.ts';
 import type { PassportDeps } from '../src/passport/routes.ts';
-import type { PayAgent, PayOutcome } from '../src/x402/payer.ts';
+import { AgeVerifier } from '../src/x402/age.ts';
+import type { PayAgent, PayOutcome, SpawnFn } from '../src/x402/payer.ts';
 import { evaluatePayAgent, PAY_PLAN_TTL_MS, PayAgentPlan } from '../src/x402/plan.ts';
 import {
+  deviceKeys,
   enrolledUser,
   idemKey,
   makeEngine,
@@ -24,6 +34,15 @@ const OWNER = '3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT';
 const PENNY_BADGE = 'JyP9Wd81dn3JwiAs6agks';
 const SERVICE = 'https://guard.test/guard/review?topic=acme-ltd';
 const TX = 'd'.repeat(64);
+
+/** A standing age proof that has not run out at the moment the plan tests press. */
+const AGE_OK = new Date('2027-01-01T00:00:00Z');
+/** A challenge's bound, the first of January `minAge` years back. */
+const AGE_UPPER = '20080101';
+/** The credential the fake age child verifies for. */
+const AGE_DID = `did:ccd:testnet:cred:${'ab'.repeat(48)}`;
+/** The account the fake age child says the credential belongs to. */
+const AGE_ACCOUNT = '4jyiF5HCKtADp9AgUdbEb4rNtqFTp3UvkJ4asxTkgzvSSVcsCr';
 
 /** Words that must never reach a person. Card copy and replies are read, not parsed. */
 const PLAIN = /\b(transactions?|signature|nonce|gas|relayer|ed25519)\b/i;
@@ -194,6 +213,9 @@ beforeAll(async () => {
     },
   });
   u = await enrolledUser(t);
+  // Paying another agent is what a proof of age unlocks, and these cards pay:
+  // without a standing proof every press below would refuse at the gate.
+  await proveAge(u.userId);
 }, 120_000);
 
 afterAll(async () => {
@@ -206,6 +228,38 @@ const press = (token: string, buttonId: string) =>
     headers: { 'content-type': 'application/json', 'idempotency-key': idemKey() },
     body: JSON.stringify({ buttonId }),
   });
+
+/**
+ * Give this user a standing proof of age the way the routes do: a challenge this
+ * build minted, claimed once, and verified. Nothing here fabricates a badge: the
+ * row is what a real verification leaves behind, and the gate reads it.
+ */
+async function proveAge(
+  userId: string,
+  validUntil = new Date('2027-01-01T00:00:00Z'),
+): Promise<void> {
+  const ageProofs = t.engine.repos.ageProofs;
+  const challenge = 'c'.repeat(64);
+  const now = new Date('2026-11-05T18:59:00Z');
+  await ageProofs.issue({
+    userId,
+    did: AGE_DID,
+    challenge,
+    upper: AGE_UPPER,
+    minAge: AGE_MIN,
+    expiresAt: new Date('2026-11-05T19:09:00Z'),
+  });
+  if (!(await ageProofs.claim({ userId, challenge, now }))) {
+    throw new Error('the challenge could not be claimed');
+  }
+  await ageProofs.markVerified({
+    challenge,
+    account: AGE_ACCOUNT,
+    range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+    validUntil,
+    now,
+  });
+}
 
 /** The newest card's token, from a live card bubble or a link card text. */
 function lastToken(): string {
@@ -461,7 +515,24 @@ describe('a badge check answers with what the registry says', () => {
   });
 });
 
-describe('the quote card: the press is what pays', () => {
+/** The approval a press minted on this card, in place of paying it. */
+async function approvalOf(token: string) {
+  const row = await cardOf(token);
+  if (!row.approvalId) throw new Error('that card carries no approval');
+  const approval = await t.engine.repos.approvals.get(row.approvalId);
+  if (!approval) throw new Error('approval missing');
+  return approval;
+}
+
+/** The enrolled device's signature over this approval's plan hash, as the phone sends it. */
+async function approve(token: string) {
+  const a = await approvalOf(token);
+  return t.engine.services.approvals.submit(a.id, token, {
+    planSignature: u.keys.sign(planApprovalMessage(a.id, a.planHash)),
+  });
+}
+
+describe('the quote card: the press asks for Face ID, the signature pays', () => {
   beforeEach(() => {
     liveVerdict = 'verified';
   });
@@ -497,7 +568,6 @@ describe('the quote card: the press is what pays', () => {
     expect(reply).toContain('0.25 CCD');
     expect(reply).toContain('approve');
   });
-
   test('a valid badge on an agent this build does not pay is refused as that, not as a bad badge', async () => {
     // The interesting judge path: someone else's agent with a live badge, whose
     // token is not one of the four this build is set up to pay. The refusal has to
@@ -532,14 +602,12 @@ describe('the quote card: the press is what pays', () => {
     expect(reply).toContain("isn't one of the agents this build is set up to pay");
     expect(copyOf(row)).toContain("isn't one of the agents this build is set up to pay");
   });
-
   test('the card says the most one payment can be before the press', async () => {
     await surface({ ceilingAtomic: '1000000' }).answer(u.userId, u.space, { kind: 'quote' });
     const row = await cardOf(lastToken());
     expect(row.lines).toContainEqual({ label: 'Most I can send', value: '1 CCD per payment' });
   });
-
-  test('one press pays once and the card carries the receipt the payer gave', async () => {
+  test('a press turns the quote into a Face ID approval and spends nothing', async () => {
     paid = [];
     payResult = {
       status: 'settled',
@@ -553,58 +621,58 @@ describe('the quote card: the press is what pays', () => {
 
     const res = await press(token, 'pay_agent');
     expect(res.status).toBe(200);
-    // The press hands the payer the payee the card showed, so a settlement to any
-    // other account is never reported as this payment.
-    expect(paid).toEqual([
-      { userId: u.userId, url: SERVICE, amountAtomic: '250000', payTo: OWNER },
+
+    // The press asks for the signature instead of paying: no payer ran, and the
+    // card the person was reading is now the card they approve, same row and URL.
+    expect(paid).toEqual([]);
+    const asking = await cardOf(token);
+    expect(asking.kind).toBe('approval');
+    expect(asking.type).toBe('pay_agent');
+    expect(asking.state).toBe('ready');
+    expect(asking.buttons).toEqual([
+      { id: 'approve', label: 'Approve with Face ID', action: 'approve' },
+      { id: 'decline', label: 'Not now', action: 'decline' },
     ]);
 
-    const row = await cardOf(token);
-    expect(row.state).toBe('done');
-    expect(row.type).toBe('done');
-    expect(copyOf(row)).toContain('Paid the other agent');
-    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
-    expect(row.receiptUrl).toBe(`https://ccdexplorer.io/testnet/transaction/${TX}`);
-    expect(row.buttons).toContainEqual({
-      id: 'receipt',
-      label: 'Open receipt',
-      action: 'open',
-      value: `https://ccdexplorer.io/testnet/transaction/${TX}`,
-    });
-
-    // A second tap on the same card moves nothing: the pay button is gone.
-    const again = await press(token, 'pay_agent');
-    expect([404, 409]).toContain(again.status);
-    expect(paid).toHaveLength(1);
+    const a = await approvalOf(token);
+    expect(a.kind).toBe('pay_agent');
+    expect(a.status).toBe('pending');
+    expect(a.plan).toMatchObject({ payee: OWNER, amountAtomic: '250000' });
+    expect(paid).toEqual([]);
   });
 
-  test('a second press while the first is flying is refused and leaves the card alone', async () => {
+  test('a signature from another key never starts the payer', async () => {
     paid = [];
-    let release: (o: PayOutcome) => void = () => {};
-    payResult = new Promise<PayOutcome>((resolve) => {
-      release = resolve;
-    });
-    await surface().answer(u.userId, u.space, { kind: 'quote' });
-    const token = lastToken();
-    const first = press(token, 'pay_agent');
-    // The press has claimed the card, so a second tap must not reach the checks
-    // that write to it: those would put "Paid: nothing" on a live payment.
-    const second = await press(token, 'pay_agent');
-    expect(second.status).toBe(409);
-    expect((await cardOf(token)).state).toBe('approving');
-    expect(paid).toHaveLength(1);
-
-    release({
+    payResult = {
       status: 'settled',
       price: '0.25',
       payee: OWNER,
       txHash: TX,
       explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
-    });
-    expect((await first).status).toBe(200);
+    };
+    await surface().answer(u.userId, u.space, { kind: 'quote' });
+    const token = lastToken();
+    await press(token, 'pay_agent');
+    const a = await approvalOf(token);
+
+    const rogue = deviceKeys();
+    const refused = await t.engine.services.approvals
+      .submit(a.id, token, { planSignature: rogue.sign(planApprovalMessage(a.id, a.planHash)) })
+      .then(
+        () => 200,
+        (e) => (e as { status: number }).status,
+      );
+    expect(refused).toBe(422);
+    expect(paid).toEqual([]);
+
+    // Nothing was burned by the wrong key: the enrolled device signs the same
+    // card and that is what pays.
     const row = await cardOf(token);
-    expect(row.state).toBe('done');
-    expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
+    expect(row.state).toBe('ready');
+    expect(row.buttons.map((b) => b.id)).toContain('approve');
+    expect(await approvalOf(token)).toMatchObject({ status: 'pending' });
+    expect(await approve(token)).toEqual({ status: 'settled' });
+    expect(paid).toHaveLength(1);
   });
 
   test('a second press cannot write to the card while the first is still reading', async () => {
@@ -618,9 +686,10 @@ describe('the quote card: the press is what pays', () => {
     };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
-    // The press asks the seller again before it pays. Held there, the first press
-    // is past its claim and inside its checks: the window where a second tap used
-    // to reach the same writes and could put "Paid: nothing" on a live payment.
+    // The press asks the seller again before it asks for the signature. Held
+    // there, the first press is past its claim and inside its checks: the window
+    // where a second tap used to reach the same writes and could put
+    // "Paid: nothing" on a card that was about to become a live approval.
     let release: (q: ServiceQuote) => void = () => {};
     liveQuote = new Promise<ServiceQuote>((resolve) => {
       release = resolve;
@@ -642,10 +711,18 @@ describe('the quote card: the press is what pays', () => {
     }
 
     expect((await first).status).toBe(200);
+    const asking = await cardOf(token);
+    expect(asking.type).toBe('pay_agent');
+    expect(asking.state).toBe('ready');
+    expect(paid).toHaveLength(0);
+
+    // One approval, one payment: the presses never reached the payer at all.
+    expect(await approvalOf(token)).toMatchObject({ kind: 'pay_agent', status: 'pending' });
+    expect(await approve(token)).toEqual({ status: 'settled' });
+    expect(paid).toHaveLength(1);
     const row = await cardOf(token);
     expect(row.state).toBe('done');
     expect(row.lines).toContainEqual({ label: 'Settlement', value: TX });
-    expect(paid).toHaveLength(1);
   });
 
   test('a seller that moves its payee after the card is drawn is not paid', async () => {
@@ -679,8 +756,7 @@ describe('the quote card: the press is what pays', () => {
       liveQuote = QUOTE;
     }
   });
-
-  test('a registry outage at press time leaves the card pressable, and the retry pays', async () => {
+  test('a registry outage at press time leaves the card pressable, and the retry asks for Face ID', async () => {
     paid = [];
     payResult = {
       status: 'settled',
@@ -710,6 +786,12 @@ describe('the quote card: the press is what pays', () => {
 
     const retry = await press(token, 'pay_agent');
     expect(retry.status).toBe(200);
+    // The retry gets as far as the approval, and no further: the signature is
+    // still the only thing that moves money.
+    expect(paid).toEqual([]);
+    expect((await cardOf(token)).type).toBe('pay_agent');
+
+    expect(await approve(token)).toEqual({ status: 'settled' });
     expect(paid).toHaveLength(1);
     const done = await cardOf(token);
     expect(done.state).toBe('done');
@@ -745,11 +827,13 @@ describe('the quote card: the press is what pays', () => {
 
     const retry = await press(token, 'pay_agent');
     expect(retry.status).toBe(200);
+    expect(paid).toEqual([]);
+    expect(await approve(token)).toEqual({ status: 'settled' });
     expect(paid).toHaveLength(1);
     expect((await cardOf(token)).state).toBe('done');
   });
 
-  test('a payment that settles ends the card even when the edit cannot be sent', async () => {
+  test('a payment that settles is written to the card even when the edit cannot be sent', async () => {
     paid = [];
     payResult = {
       status: 'settled',
@@ -760,21 +844,22 @@ describe('the quote card: the press is what pays', () => {
     };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
+    await press(token, 'pay_agent');
     const cards = t.engine.services.cards;
     const realUpdate = cards.update.bind(cards);
     cards.update = async () => {
       throw new Error('transport is down');
     };
     try {
-      const res = await press(token, 'pay_agent');
-      expect(res.status).toBe(500);
+      // The money moved, so the approval settles: a transport that drops the
+      // edit must not turn a settled payment into a failed one.
+      expect(await approve(token)).toEqual({ status: 'settled' });
     } finally {
       cards.update = realUpdate;
     }
 
-    // Money moved and the thread never heard about it, so the stored card has to
-    // carry the outcome: a card left `approving` would read as a payment that
-    // never happened and invite a second one.
+    // The thread never heard about it, so the stored card carries the outcome:
+    // a card left `approving` would read as a payment that never happened.
     const row = await cardOf(token);
     expect(row.state).toBe('done');
     expect(copyOf(row)).toContain(TX);
@@ -787,9 +872,9 @@ describe('the quote card: the press is what pays', () => {
     payResult = { status: 'refused', reason: 'insufficient funds in payer account' };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
+    await press(token, 'pay_agent');
 
-    const res = await press(token, 'pay_agent');
-    expect(res.status).toBe(200);
+    expect(await approve(token)).toEqual({ status: 'failed' });
 
     const row = await cardOf(token);
     expect(row.state).toBe('failed');
@@ -812,9 +897,9 @@ describe('the quote card: the press is what pays', () => {
     };
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     const token = lastToken();
+    await press(token, 'pay_agent');
 
-    const res = await press(token, 'pay_agent');
-    expect(res.status).toBe(200);
+    expect(await approve(token)).toEqual({ status: 'failed' });
 
     const row = await cardOf(token);
     expect(row.state).toBe('failed');
@@ -847,7 +932,6 @@ describe('the quote card: the press is what pays', () => {
     expect(res.status).toBe(409);
     expect(paid).toEqual([]);
   });
-
   test('a badge that stopped being valid before the press stops the payment', async () => {
     paid = [];
     await surface().answer(u.userId, u.space, { kind: 'quote' });
@@ -869,7 +953,6 @@ describe('the quote card: the press is what pays', () => {
     // The reason the card carries is the badge, not a payment failure.
     expect(row.statusLine ?? '').toContain('badge');
   });
-
   test('a payee with no valid badge gets no card to press at all', async () => {
     paid = [];
     const reply = await surface({ client: fakeClient({ verdict: 'invalid' }).client }).answer(
@@ -939,7 +1022,6 @@ describe('the quote card: the press is what pays', () => {
     expect(row.state).toBe('failed');
     expect(copyOf(row)).toContain('too old');
   });
-
   test('a card that asks for more than this build will send is refused', async () => {
     paid = [];
     await t.engine.services.cards.send({
@@ -963,14 +1045,12 @@ describe('the quote card: the press is what pays', () => {
       'more CCD than this build will send in one payment (1 CCD)',
     );
   });
-
   test('a service that cannot be reached answers without a card to press', async () => {
     const reply = await surface({
       quote: async () => ({ ok: false, status: 0, error: 'connection refused' }) as never,
     }).answer(u.userId, u.space, { kind: 'quote' });
     expect(reply).toContain('connection refused');
   });
-
   test('a free service says so and offers no pay button', async () => {
     await surface({
       quote: { ok: true, status: 200, needsPayment: false },
@@ -981,7 +1061,6 @@ describe('the quote card: the press is what pays', () => {
     ]);
     expect(row.lines).toContainEqual({ label: 'Price', value: 'nothing' });
   });
-
   test('quote card copy is plain', async () => {
     await surface().answer(u.userId, u.space, { kind: 'quote' });
     expect(PLAIN.test(copyOf(await cardOf(lastToken())))).toBe(false);
@@ -1100,7 +1179,13 @@ describe('a pay plan says exactly what it pays', () => {
       checkedAt: new Date('2026-11-05T19:00:00Z'),
     };
     const at = new Date('2026-11-05T19:05:00Z');
-    const blocked = evaluatePayAgent({ plan: plan(), badge, now: at, ceilingAtomic: '1000000' });
+    const blocked = evaluatePayAgent({
+      plan: plan(),
+      badge,
+      now: at,
+      ceilingAtomic: '1000000',
+      age: { validUntil: AGE_OK },
+    });
     expect(blocked.decision).toBe('block');
     expect(blocked.reasons.join(' ')).toContain('the registry rejects its badge');
 
@@ -1109,6 +1194,7 @@ describe('a pay plan says exactly what it pays', () => {
       badge: { ...badge, state: 'valid', why: 'its badge is valid on chain', validCount: 1 },
       now: at,
       ceilingAtomic: '1000000',
+      age: { validUntil: AGE_OK },
     });
     expect(allowed).toEqual({ decision: 'allow', reasons: [], retryable: false });
   });
@@ -1125,7 +1211,7 @@ describe('a pay plan says exactly what it pays', () => {
       total: 0,
       checkedAt: new Date('2026-11-05T19:04:00Z'),
     };
-    const outage = evaluatePayAgent({ plan: plan(), badge, now: at });
+    const outage = evaluatePayAgent({ plan: plan(), badge, now: at, age: { validUntil: AGE_OK } });
     expect(outage.decision).toBe('block');
     expect(outage.reasons.join(' ')).toContain('the registry did not answer');
     // The one state that clears itself: the person can press the same card again.
@@ -1135,6 +1221,7 @@ describe('a pay plan says exactly what it pays', () => {
       plan: plan(),
       badge: { ...badge, state: 'invalid', why: 'its badge is not valid now' },
       now: at,
+      age: { validUntil: AGE_OK },
     });
     expect(revoked.decision).toBe('block');
     expect(revoked.retryable).toBe(false);
@@ -1143,6 +1230,7 @@ describe('a pay plan says exactly what it pays', () => {
       plan: plan(),
       badge: { ...badge, state: 'valid', why: 'its badge is valid on chain' },
       now: new Date(new Date(plan().expiresAt).getTime() + 1),
+      age: { validUntil: AGE_OK },
     });
     expect(stale.reasons.join(' ')).toContain('too old to pay');
     expect(stale.retryable).toBe(false);
@@ -1160,7 +1248,13 @@ describe('a pay plan says exactly what it pays', () => {
       checkedAt: new Date('2026-11-05T19:00:00Z'),
     };
     const at = new Date('2026-11-05T19:05:00Z');
-    const base = { plan: plan(), badge: valid, now: at, ceilingAtomic: '1000000' };
+    const base = {
+      plan: plan(),
+      badge: valid,
+      now: at,
+      ceilingAtomic: '1000000',
+      age: { validUntil: AGE_OK },
+    };
     expect(evaluatePayAgent({ ...base, sellerPayee: OWNER })).toEqual({
       decision: 'allow',
       reasons: [],
@@ -1183,5 +1277,322 @@ describe('a pay plan says exactly what it pays', () => {
     // that moved; only the moved payee is final.
     expect(unreachable.retryable).toBe(true);
     expect(moved.retryable).toBe(false);
+  });
+});
+
+describe('only a proof of age that still stands lets a payment out', () => {
+  // The press tests below share the file's payer fake, and the tests before them
+  // leave it holding a refusal. A standing proof should reach a payer that pays.
+  beforeEach(() => {
+    liveVerdict = 'verified';
+    payResult = {
+      status: 'settled',
+      price: '0.25',
+      payee: OWNER,
+      txHash: TX,
+      explorerUrl: `https://ccdexplorer.io/testnet/transaction/${TX}`,
+    };
+  });
+
+  const aValidBadge = {
+    payee: OWNER,
+    state: 'valid' as const,
+    why: 'its badge is valid on chain',
+    agent: { name: 'Penny', badge: PENNY_BADGE },
+    badge: PENNY_BADGE,
+    validCount: 1,
+    total: 1,
+    checkedAt: new Date('2026-11-05T19:00:00Z'),
+  };
+  const at = new Date('2026-11-05T19:05:00Z');
+  const base = {
+    plan: plan(),
+    badge: aValidBadge,
+    now: at,
+    ceilingAtomic: '1000000',
+  };
+
+  test('no proof at all is a refusal that asks for the proof and can be retried', () => {
+    const v = evaluatePayAgent({ ...base, age: { validUntil: null } });
+    expect(v.decision).toBe('block');
+    expect(v.reasons.join(' ')).toContain('proved you are over 18 with your Concordium ID');
+    // A proof is something the person can go and produce, so the card stays pressable.
+    expect(v.retryable).toBe(true);
+  });
+
+  test('a proof that ran out is refused, and says to prove it again', () => {
+    const v = evaluatePayAgent({
+      ...base,
+      age: { validUntil: new Date('2026-11-05T18:00:00Z') },
+    });
+    expect(v.decision).toBe('block');
+    expect(v.reasons.join(' ')).toContain('run out');
+    expect(v.retryable).toBe(true);
+  });
+
+  test('a proof that still stands is the one thing that lets the payment through', () => {
+    expect(evaluatePayAgent({ ...base, age: { validUntil: AGE_OK } })).toEqual({
+      decision: 'allow',
+      reasons: [],
+      retryable: false,
+    });
+  });
+
+  test('a press with no standing proof pays nothing and names the proof it needs', async () => {
+    await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+    try {
+      paid = [];
+      await surface().answer(u.userId, u.space, { kind: 'quote' });
+      const token = lastToken();
+      const res = await press(token, 'pay_agent');
+      expect(res.status).toBe(200);
+      expect(paid).toEqual([]);
+      const row = await cardOf(token);
+      // A proof is something the person can go and produce, so the card stays
+      // pressable and gains the reason instead of burning itself.
+      expect(row.state).toBe('ready');
+      expect(copyOf(row)).toContain('proved you are over 18 with your Concordium ID');
+      expect(row.lines).toContainEqual({ label: 'Paid', value: 'nothing' });
+    } finally {
+      await proveAge(u.userId);
+    }
+  });
+
+  test('a proof that ran out stops the press until a fresh one stands', async () => {
+    await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+    await proveAge(u.userId, new Date('2026-11-01T00:00:00Z'));
+    try {
+      paid = [];
+      await surface().answer(u.userId, u.space, { kind: 'quote' });
+      const token = lastToken();
+      await press(token, 'pay_agent');
+      expect(paid).toEqual([]);
+      const refused = await cardOf(token);
+      expect(refused.state).toBe('ready');
+      expect(copyOf(refused)).toContain('run out');
+
+      // The same card, once the person has proved it again: the refusal is a
+      // check that clears, so pressing again is the expected move. The press
+      // mints the approval and the enrolled device's signature is what pays.
+      await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+      await proveAge(u.userId);
+      const again = await press(token, 'pay_agent');
+      expect(again.status).toBe(200);
+      expect(await approve(token)).toEqual({ status: 'settled' });
+      expect(paid).toHaveLength(1);
+    } finally {
+      await t.db.db.execute(sql`delete from age_proofs where user_id = ${u.userId}`);
+      await proveAge(u.userId);
+    }
+  });
+});
+
+describe('a challenge is answered only by the credential it was minted for', () => {
+  const OTHER_DID = `did:ccd:testnet:cred:${'cd'.repeat(48)}`;
+  /**
+   * What the fake age child answers on its next run; a test sets it. An `ok` line
+   * is written to stdout and the child exits 0. `raw` makes it write `raw` to
+   * stdout, `stderr` to stderr and exit `code`, the shape a wasm failure takes.
+   */
+  let answer: Record<string, unknown> & { raw?: string; code?: number; stderr?: string };
+  let a: TestEngine;
+  let au: Awaited<ReturnType<typeof enrolledUser>>;
+
+  const alreadyThere = 'the proof did not verify';
+
+  beforeAll(async () => {
+    answer = {
+      ok: true,
+      did: AGE_DID,
+      credId: 'ab'.repeat(48),
+      account: AGE_ACCOUNT,
+      range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+      minAge: AGE_MIN,
+      network: 'testnet',
+    };
+    const spawnFn = (() => {
+      const close: ((code: number | null) => void)[] = [];
+      const child = {
+        stdout: {
+          on: (_event: 'data', cb: (chunk: unknown) => void) => {
+            if (typeof answer.raw === 'string') queueMicrotask(() => cb(answer.raw as string));
+            else queueMicrotask(() => cb(`${JSON.stringify(answer)}\n`));
+          },
+        },
+        stderr: {
+          on: (_event: 'data', cb: (chunk: unknown) => void) => {
+            if (typeof answer.stderr === 'string') queueMicrotask(() => cb(answer.stderr));
+          },
+        },
+        stdin: { end: () => {} },
+        on: (event: string, cb: unknown) => {
+          if (event === 'close') close.push(cb as (code: number | null) => void);
+        },
+        kill: () => {},
+      };
+      setTimeout(
+        () =>
+          close.forEach((cb) => void cb(typeof answer.raw === 'string' ? (answer.code ?? 0) : 0)),
+        0,
+      );
+      return child;
+    }) as unknown as SpawnFn;
+
+    const ageVerify = new AgeVerifier({
+      scriptPath: join(ROOT, 'services', 'x402', 'src', 'age-verify.mjs'),
+      network: 'testnet',
+      minAge: AGE_MIN,
+      env: {},
+      log: createLogger('silent'),
+      spawn: spawnFn,
+      nodeBin: 'node',
+    });
+    a = await makeEngine({ extra: { ageVerify } });
+    au = await enrolledUser(a);
+  }, 120_000);
+
+  afterAll(async () => {
+    await a?.db.close();
+  });
+
+  const post = (path: string, body: unknown) =>
+    a.engine.app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  function presentation(challenge: string) {
+    return {
+      presentationContext: challenge,
+      type: 'VerifiablePresentation' as const,
+      proof: {},
+      verifiableCredential: [{}],
+    };
+  }
+
+  async function mintChallenge(did = AGE_DID) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const res = await post('/v1/me/age/challenge', {
+      accountId: au.accountId,
+      timestamp,
+      did,
+      signature: au.keys.sign(ageChallengeMessage(au.accountId, did, timestamp)),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as {
+      challenge: string;
+      minAge: number;
+      network: string;
+      upper: string;
+      request: { credentialStatements: { id: string; statement: unknown[] }[] };
+    };
+  }
+
+  async function handBack(challenge: string) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    return post('/v1/me/age/verify', {
+      accountId: au.accountId,
+      timestamp,
+      signature: au.keys.sign(ageVerifyMessage(au.accountId, challenge, timestamp)),
+      challenge,
+      presentation: presentation(challenge),
+    });
+  }
+
+  test('the challenge says which credential it is for, on the network it will verify', async () => {
+    const minted = await mintChallenge();
+    expect(minted.minAge).toBe(AGE_MIN);
+    expect(minted.network).toBe('testnet');
+    expect(minted.upper).toBe(AGE_UPPER);
+    expect(minted.request.credentialStatements).toEqual([
+      {
+        id: AGE_DID,
+        statement: [
+          { type: 'AttributeInRange', attributeTag: 'dob', lower: AGE_FLOOR, upper: AGE_UPPER },
+        ],
+      },
+    ]);
+    // A signature over a challenge minted for another DID is not this request.
+    const timestamp = Math.floor(Date.now() / 1000);
+    const forged = await post('/v1/me/age/challenge', {
+      accountId: au.accountId,
+      timestamp,
+      did: AGE_DID,
+      signature: au.keys.sign(ageChallengeMessage(au.accountId, OTHER_DID, timestamp)),
+    });
+    expect(forged.status).toBe(401);
+  });
+
+  test('an answer from another credential is refused, and nothing stands', async () => {
+    const minted = await mintChallenge();
+    answer = {
+      ok: true,
+      did: OTHER_DID,
+      credId: 'cd'.repeat(48),
+      account: AGE_ACCOUNT,
+      range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+      minAge: AGE_MIN,
+      network: 'testnet',
+    };
+    const res = await handBack(minted.challenge);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: string; why?: string };
+    expect(body.error).toBe('not_verified');
+    expect(body.why).toBe(alreadyThere);
+    const standing = await a.engine.repos.ageProofs.latestVerified(au.userId);
+    expect(standing).toBeNull();
+  });
+
+  test('a challenge can be answered once, and its refusal is never walked back', async () => {
+    const minted = await mintChallenge();
+    answer = {
+      raw: '',
+      code: 1,
+      stderr:
+        "Error: dummy value ('dummy') failed non-equality check\n    at <anonymous> (file:///x/oidc.mjs:1:1)",
+    };
+    const first = await handBack(minted.challenge);
+    expect(first.status).toBe(400);
+    const text = JSON.stringify(await first.json());
+    // The child's wasm error is not a verdict on the person: it never reads as
+    // "you are under 18", because nothing here knows their birth date.
+    expect(text).not.toContain('under 18');
+    expect(text).not.toContain('too young');
+
+    // The same challenge, answered again after the child would say yes: it was
+    // claimed once and refused, so it is gone, and the answer is the same
+    // sentence a stranger's challenge gets.
+    answer = {
+      ok: true,
+      did: AGE_DID,
+      credId: 'ab'.repeat(48),
+      account: AGE_ACCOUNT,
+      range: { lower: AGE_FLOOR, upper: AGE_UPPER },
+      minAge: AGE_MIN,
+      network: 'testnet',
+    };
+    const second = await handBack(minted.challenge);
+    expect(second.status).toBe(400);
+    expect((await second.json()) as Record<string, unknown>).toEqual({
+      error: 'not_verified',
+      why: alreadyThere,
+    });
+    expect(await a.engine.repos.ageProofs.latestVerified(au.userId)).toBeNull();
+  });
+
+  test('a proof over the minted challenge is what leaves a standing proof behind', async () => {
+    const minted = await mintChallenge();
+    const res = await handBack(minted.challenge);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ok: boolean; range: unknown; validUntil: string };
+    expect(body.ok).toBe(true);
+    expect(body.range).toEqual({ lower: AGE_FLOOR, upper: AGE_UPPER });
+    expect(new Date(body.validUntil).getTime()).toBeGreaterThan(Date.now());
+
+    const standing = await a.engine.repos.ageProofs.latestVerified(au.userId);
+    expect(standing?.did).toBe(AGE_DID);
+    expect(standing?.account).toBe(AGE_ACCOUNT);
+    expect(standing?.range).toEqual({ lower: AGE_FLOOR, upper: AGE_UPPER });
   });
 });

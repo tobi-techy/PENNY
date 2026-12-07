@@ -35,6 +35,26 @@ export function approvalActionOf(plan: IntentPlan): ApprovalAction {
   }
 }
 
+/** A peer payment: a plan kind the NEAR rail never runs, matched by shape. */
+type PayAgentShape = { kind: 'pay_agent'; payee: string; amountAtomic: string; asset: string };
+
+function isPayAgentPlan(plan: unknown): plan is PayAgentShape {
+  const p = plan as { kind?: unknown } | null;
+  return typeof p === 'object' && p !== null && p.kind === 'pay_agent';
+}
+
+/**
+ * The approved action for any plan this build can seal. pay_agent stays out of
+ * IntentPlan (no NEAR path can execute one), so it is matched by shape; every
+ * other kind goes through approvalActionOf unchanged.
+ */
+export function approvalActionFor(plan: unknown): ApprovalAction {
+  if (isPayAgentPlan(plan)) {
+    return { type: 'pay_agent', to: plan.payee, amount: plan.amountAtomic, asset: plan.asset };
+  }
+  return approvalActionOf(plan as IntentPlan);
+}
+
 /**
  * approvalHash = base64url(sha256(JCS({ action, expiresAt, id, planHash })))
  *

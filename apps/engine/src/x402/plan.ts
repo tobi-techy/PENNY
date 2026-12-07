@@ -8,6 +8,7 @@
  * before the payer is ever started.
  */
 import { type BadgeCheck, type ConcordiumClient, verdictOf } from '@penny/concordium';
+import { approvalActionFor, standalonePlanHash } from '@penny/shared';
 import { z } from 'zod';
 import { atomicToCcd } from '../brain/x402.ts';
 import { isAccountAddress } from '../concordium/intents.ts';
@@ -43,6 +44,42 @@ export type PayAgentPlan = z.infer<typeof PayAgentPlan>;
 
 /** How long a drawn pay card stays payable. */
 export const PAY_PLAN_TTL_MS = 10 * 60_000;
+
+/**
+ * The four fields a person approves, from the plan alone. A pay has no NEAR
+ * actions, so the action names the payee and the atomic amount.
+ */
+export function payApprovalAction(plan: PayAgentPlan): {
+  type: string;
+  to: string;
+  amount: string;
+  asset: string;
+} {
+  return approvalActionFor(plan);
+}
+
+/**
+ * What the enrolled device signs over: sha256 of { plan, actions: [] }. The card
+ * page recomputes the same bytes from the plan it is handed before it signs, so
+ * this hash cannot drift from the payment it seals.
+ */
+export function payPlanHash(plan: PayAgentPlan): string {
+  return standalonePlanHash(plan);
+}
+
+/** "0.01 CCD": the amount as the person reads it, on the card and the row. */
+export function payAmountDisplay(plan: PayAgentPlan): string {
+  return `${atomicToCcd(plan.amountAtomic)} CCD`;
+}
+
+/** The lines the approval card shows: who is paid, how much, for what. */
+export function payApprovalFacts(plan: PayAgentPlan): { label: string; value: string }[] {
+  return [
+    { label: 'Pays', value: plan.payee },
+    { label: 'Amount', value: payAmountDisplay(plan) },
+    { label: 'Agent', value: plan.badge.agent },
+  ];
+}
 
 /**
  * What the registry said about the payee: valid, invalid, not listed, or not
@@ -185,6 +222,14 @@ export function badgeGateLine(at: Date): string {
   return `I only pay agents whose badge is valid now — checked ${checkedAtLine(at)}.`;
 }
 
+/**
+ * What the engine knows about the payer's age proof at press time, read from
+ * `age_proofs` rather than carried on the card: a card drawn before a proof
+ * verified must not pass on the strength of that later proof, so the press reads
+ * the table and this is what it finds.
+ */
+export type PayerAge = { validUntil: Date | null };
+
 export type PayAgentVerdict = {
   decision: 'allow' | 'block';
   reasons: string[];
@@ -209,6 +254,8 @@ export function evaluatePayAgent(input: {
   now: Date;
   /** The most this build will ever send in one CCD payment. */
   ceilingAtomic?: string;
+  /** The payer's standing age proof, or the absence of one. */
+  age: PayerAge;
   /**
    * The account the seller asks to be paid in a price read at press time, or
    * null when the seller could not be asked. Undefined when nothing read it.
@@ -230,6 +277,23 @@ export function evaluatePayAgent(input: {
 
   if (new Date(plan.expiresAt).getTime() <= input.now.getTime()) {
     block.push({ why: 'That price is too old to pay. Ask me for a fresh one.', retry: false });
+  }
+  // Paying another agent is what a proof of age unlocks, so the proof is checked
+  // before the payee badge: a build with no standing proof refuses here whichever
+  // way the registry answers. The sentence never says why the proof failed, since
+  // the verifier does not know either and a named cause would be a guess.
+  if (!input.age.validUntil || input.age.validUntil.getTime() <= input.now.getTime()) {
+    block.push(
+      input.age.validUntil
+        ? {
+            why: 'Your proof that you are over 18 has run out, so nothing was sent. Prove it again and press once more.',
+            retry: true,
+          }
+        : {
+            why: "I only pay another agent after you've proved you are over 18 with your Concordium ID, so nothing was sent.",
+            retry: true,
+          },
+    );
   }
   if (input.badge.payee !== plan.payee) {
     block.push({

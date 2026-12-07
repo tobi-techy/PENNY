@@ -158,7 +158,16 @@ export const approvals = pgTable(
       .references(() => users.id),
     botId: text('bot_id'),
     kind: text('kind', {
-      enum: ['invest', 'send', 'pay_bill', 'errand', 'create_bot', 'write', 'grant_bot'],
+      enum: [
+        'invest',
+        'send',
+        'pay_bill',
+        'errand',
+        'create_bot',
+        'write',
+        'grant_bot',
+        'pay_agent',
+      ],
     }).notNull(),
     plan: jsonb('plan').notNull(),
     /** The bill a pay_bill card pays. A live-card partial unique index claims it. */
@@ -607,6 +616,58 @@ export const attestChallenges = pgTable('attest_challenges', {
 });
 
 /**
+ * One Concordium ID age proof, from the challenge the engine minted to the answer
+ * the verifier gave. Nothing here is derived by Penny: the challenge is 32 bytes
+ * this build drew, the DID is the credential the device asked to prove with, and
+ * the range is the bound the verifier echoed back after checking the proof. No
+ * attribute value and no birth date is ever stored, because the proof does not
+ * carry one: `range` is the statement, not the date of birth behind it.
+ *
+ * A row only satisfies the payment gate while `state` is `verified` and
+ * `valid_until` is in the future; a later proof for the same user replaces what
+ * the gate reads, since verifiedFor() takes the newest one.
+ */
+export const ageProofs = pgTable(
+  'age_proofs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    /** pending -> checking -> verified | refused. Only verified passes the gate. */
+    state: text('state', { enum: ['pending', 'checking', 'verified', 'refused'] })
+      .notNull()
+      .default('pending'),
+    /** The 32 bytes the engine minted, hex. */
+    challenge: text('challenge').notNull(),
+    /** The DID the challenge was minted for, as the device named it. */
+    did: text('did').notNull(),
+    /** The birth-date bound (YYYYMMDD) the challenge was minted under. */
+    upper: text('upper').notNull(),
+    /** The account the proof's DID derives, when a proof verified. */
+    account: text('account'),
+    /** The range the verifier echoed back on acceptance, verbatim YYYYMMDD. */
+    rangeLower: text('range_lower'),
+    rangeUpper: text('range_upper'),
+    /** The age the range was computed for. */
+    minAge: integer('min_age').notNull().default(18),
+    /** Why a proof was refused; a generic sentence, never a cause. */
+    reason: text('reason'),
+    /** After this the challenge cannot be answered. */
+    expiresAt: ts('expires_at').notNull(),
+    /** When an accepted proof stops standing. */
+    validUntil: ts('valid_until'),
+    createdAt: createdAt(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('age_proofs_challenge_uq').on(t.challenge),
+    index('age_proofs_user_idx').on(t.userId, t.createdAt),
+    index('age_proofs_open_idx').on(t.state, t.expiresAt),
+  ],
+);
+
+/**
  * Bills Mail found in the user's inbox. One row per source email (deduped by
  * source_key). Amount and due date are parsed deterministically from the email,
  * never by the model. biller_id points at the fixed registry in bills/billers.ts.
@@ -793,6 +854,7 @@ export const schema = {
   devices,
   enrollCodes,
   attestChallenges,
+  ageProofs,
   conversations,
   messages,
   bots,

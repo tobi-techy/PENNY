@@ -16,6 +16,23 @@ export const NearAccountId = z
   .regex(NEAR_ACCOUNT_RE, 'not a valid NEAR account id');
 export type NearAccountId = z.infer<typeof NearAccountId>;
 
+/**
+ * Concordium account addresses: base58, 48 to 56 characters. Mirrors ACCOUNT_RE and
+ * isAccountAddress() in apps/engine/src/concordium/intents.ts, and Validate.isConcordiumAccount
+ * in ios/PennyKit/Sources/PennyCore/Approval.swift; apps/engine/test/pay-agent-drift.test.ts
+ * pins all three.
+ */
+const CONCORDIUM_ACCOUNT_RE = /^[1-9A-HJ-NP-Za-km-z]{48,56}$/;
+export const ConcordiumAccountId = z
+  .string()
+  .min(48)
+  .max(56)
+  .regex(CONCORDIUM_ACCOUNT_RE, 'not a Concordium account address');
+export type ConcordiumAccountId = z.infer<typeof ConcordiumAccountId>;
+export function isConcordiumAccountId(s: string): boolean {
+  return CONCORDIUM_ACCOUNT_RE.test(s);
+}
+
 /** u64 / u128 as decimal strings, no leading zeros (except "0"). */
 export const U64String = z
   .string()
@@ -279,8 +296,21 @@ export const ApprovalKind = z.enum([
   'create_bot',
   'write',
   'grant_bot',
+  'pay_agent',
 ]);
 export type ApprovalKind = z.infer<typeof ApprovalKind>;
+
+/**
+ * Kinds whose approval the enrolled device signs over the plan message
+ * (penny-approval:v1:<id>:<planHash>) instead of a NEP-366 delegate action: they carry no NEAR
+ * actions, because the plan is the whole instruction. Swift mirrors this list in
+ * ApprovalKind.isPlanSigned, and apps/engine/test/pay-agent-drift.test.ts pins the two.
+ */
+export const PLAN_SIGNED_KINDS = ['create_bot', 'write', 'grant_bot', 'pay_agent'] as const;
+export type PlanSignedKind = (typeof PLAN_SIGNED_KINDS)[number];
+export function isPlanSignedKind(kind: string): kind is PlanSignedKind {
+  return (PLAN_SIGNED_KINDS as readonly string[]).includes(kind);
+}
 
 /**
  * Message the device signs (ed25519, enrolled key) for approvals that carry no
@@ -311,18 +341,60 @@ export function historyRequestMessage(accountId: string, timestampSec: number): 
   return `penny-history:v1:${accountId}:${timestampSec}`;
 }
 
+/** https with a host: the phone refuses to pay anything else, so the engine must not draw it. */
+function isHttpsUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The pay_agent plan as it crosses the wire: a press pays a Concordium account in atomic CCD, so
+ * the plan is not a NEAR IntentPlan and carries no actions. Mirrors PayAgentPlan in
+ * apps/engine/src/x402/plan.ts (the engine re-reads the payee's badge at press time, before the
+ * payer starts). Strict at every level, and as strict as the phone: an https url, a Concordium
+ * payee and a positive amount within u64, so createPayApproval never draws a card the phone
+ * would refuse to sign. apps/engine/test/pay-agent-drift.test.ts pins the two.
+ */
+export const PayAgentWirePlan = z
+  .object({
+    kind: z.literal('pay_agent'),
+    url: z.string().url().max(1000).refine(isHttpsUrl, 'must be an https url'),
+    payee: ConcordiumAccountId,
+    amountAtomic: U64String.refine(
+      (s) => s !== '0',
+      'must be a positive whole amount of atomic CCD',
+    ),
+    asset: z.literal('CCD'),
+    network: z.string().min(2).max(40),
+    badge: z
+      .object({
+        agent: z.string().min(1).max(80),
+        badge: z.string().min(1).max(80),
+        checkedAt: z.iso.datetime(),
+      })
+      .strict(),
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+export type PayAgentWirePlan = z.infer<typeof PayAgentWirePlan>;
+
 export const Approval = z
   .object({
     id: ApprovalId,
     userId: UserId,
     kind: ApprovalKind,
     /** The exact plan that was hashed. Devices recompute planHash from this. */
-    plan: IntentPlan,
+    plan: z.union([IntentPlan, PayAgentWirePlan]),
     title: z.string().min(1).max(80),
     amountDisplay: z.string().min(1).max(40),
     facts: z.array(Fact).max(8),
     signerId: NearAccountId,
-    receiverId: NearAccountId,
+    /** The credit side: a NEAR account for money plans, the plan's payee for pay_agent. */
+    receiverId: z.union([NearAccountId, ConcordiumAccountId]),
     actions: z.array(NearAction).max(8),
     nonce: U64String,
     maxBlockHeight: U64String,
@@ -331,17 +403,50 @@ export const Approval = z
     planHash: Base64Url.length(43),
   })
   .strict()
-  .refine(
-    (a) =>
-      a.kind === 'create_bot' || a.kind === 'write' || a.kind === 'grant_bot'
-        ? a.actions.length === 0
-        : a.actions.length >= 1,
-    {
-      message:
-        'money approvals need at least one action; create_bot, write and grant_bot approvals carry none',
-      path: ['actions'],
-    },
-  );
+  .superRefine((a, ctx) => {
+    if (a.kind === 'pay_agent') {
+      // One rule the whole pay path rests on: the account the sheet and the signature name is
+      // the account the plan pays, and nothing else moves in the same press.
+      if (a.plan.kind !== 'pay_agent') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['plan'],
+          message: 'a pay_agent approval carries a pay_agent plan',
+        });
+        return;
+      }
+      if (a.receiverId !== a.plan.payee) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['receiverId'],
+          message: 'a pay_agent approval pays its plan payee',
+        });
+      }
+      if (a.actions.length !== 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['actions'],
+          message: 'a pay_agent approval carries no NEAR actions',
+        });
+      }
+      return;
+    }
+    if (a.plan.kind === 'pay_agent') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['plan'],
+        message: 'only a pay_agent approval carries a pay_agent plan',
+      });
+    }
+    const wantEmpty = isPlanSignedKind(a.kind);
+    if (wantEmpty ? a.actions.length !== 0 : a.actions.length < 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['actions'],
+        message: `money approvals need at least one action; ${PLAN_SIGNED_KINDS.join(', ')} approvals carry none`,
+      });
+    }
+  });
 export type Approval = z.infer<typeof Approval>;
 
 // ---------- Engine HTTP API bodies ----------
@@ -442,3 +547,180 @@ export const SpectrumMessagesEvent = z.looseObject({
   }),
 });
 export type SpectrumMessagesEvent = z.infer<typeof SpectrumMessagesEvent>;
+
+// ---------- Concordium ID age proofs (zero knowledge, over `dob`) ----------
+//
+// One question is asked of the person's Concordium ID credential: is your date of
+// birth before the bound this build computes? The answer is a zero-knowledge range
+// proof, so the verifier learns "yes" or "no" and nothing else — no birth date, no
+// name, no attribute value at all. The proof is produced holder-side, with the
+// credential secret the holder alone has; the engine only ever checks one.
+//
+// The shapes below are the wire between the iOS prover and this side, and they are
+// pinned by test/schemas.test.ts so the two cannot drift.
+
+/** The one age this build asks about. */
+export const AGE_MIN = 18;
+
+/**
+ * The floor of the range. A range proof has to be bounded on both sides, and no
+ * living identity was issued with a birth date before 1800: the proof says "born
+ * between 1800 and the bound", never "born on" any day.
+ */
+export const AGE_FLOOR = '18000101';
+
+/** How long one verified proof stands before the person proves again. */
+export const AGE_PROOF_TTL_MS = 30 * 24 * 60 * 60_000;
+
+/** A challenge, and the presentation context that answers it: 32 raw bytes, hex. */
+export const AgeChallenge = z.string().regex(/^[0-9a-f]{64}$/, 'must be 32 bytes as hex');
+export type AgeChallenge = z.infer<typeof AgeChallenge>;
+
+/** A credential id as the SDK writes it: the subject the proof is made for. */
+export const AccountDid = z
+  .string()
+  .regex(/^did:ccd:(testnet|mainnet):cred:[0-9a-f]{96}$/, 'not a Concordium account DID');
+export type AccountDid = z.infer<typeof AccountDid>;
+
+/**
+ * The bound this build computes for `now`: the first day of the year `minAge`
+ * years back. Someone born before it is `minAge` on 1 January of this year and so
+ * certainly `minAge` today, which is the only thing the proof claims.
+ */
+export function ageUpperBound(now: Date, minAge = AGE_MIN): string {
+  const year = String(now.getUTCFullYear() - minAge).padStart(4, '0');
+  return `${year}0101`;
+}
+
+export const AgeRangeStatement = z
+  .object({
+    type: z.literal('AttributeInRange'),
+    attributeTag: z.literal('dob'),
+    /** YYYYMMDD, inclusive low end. */
+    lower: z.string().regex(/^\d{8}$/),
+    /** YYYYMMDD, the exclusive high end: born before this. */
+    upper: z.string().regex(/^\d{8}$/),
+  })
+  .strict();
+export type AgeRangeStatement = z.infer<typeof AgeRangeStatement>;
+
+/** The one statement this build asks for, as the SDK takes it: an array of ranges. */
+export function ageStatement(now: Date, minAge = AGE_MIN): AgeRangeStatement[] {
+  return [
+    {
+      type: 'AttributeInRange',
+      attributeTag: 'dob',
+      lower: AGE_FLOOR,
+      upper: ageUpperBound(now, minAge),
+    },
+  ];
+}
+
+export const AgeCredentialStatement = z
+  .object({
+    /** The DID the credential is claimed for; the verifier checks it against the proof. */
+    id: AccountDid,
+    statement: z.array(AgeRangeStatement).length(1),
+  })
+  .strict();
+export type AgeCredentialStatement = z.infer<typeof AgeCredentialStatement>;
+
+/**
+ * What the engine mints, and what `sdk.verifyPresentation` echoes back once the
+ * presentation checks out. `challenge` is the hex of the 32 bytes the engine drew.
+ */
+export const AgeProofRequest = z
+  .object({
+    challenge: AgeChallenge,
+    credentialStatements: z.array(AgeCredentialStatement).length(1),
+  })
+  .strict();
+export type AgeProofRequest = z.infer<typeof AgeProofRequest>;
+
+/**
+ * A presentation as the prover writes it. Loose on purpose: the bytes inside
+ * `proof` and each credential's `proof` are the SDK's, not ours, and the engine
+ * hands the whole thing to `sdk.verifyPresentation` rather than re-encoding it.
+ * What is pinned is what this side reads: the challenge it answers, the type, and
+ * that there is exactly one credential.
+ */
+export const AgePresentation = z.looseObject({
+  presentationContext: AgeChallenge,
+  type: z.literal('VerifiablePresentation'),
+  proof: z.unknown(),
+  verifiableCredential: z.array(z.unknown()).length(1),
+});
+export type AgePresentation = z.infer<typeof AgePresentation>;
+
+/** The device-signed body that asks for a fresh challenge. */
+export const AgeChallengeBody = z
+  .object({
+    accountId: NearAccountId,
+    timestamp: z.number().int().nonnegative(),
+    /**
+     * The Concordium ID credential's DID the person will prove with. The challenge is
+     * minted for it and the proof has to come back for the same one, so a request
+     * drawn for one credential cannot be answered with another.
+     */
+    did: AccountDid,
+    /** base64url ed25519 (64 bytes) over ageChallengeMessage(). */
+    signature: Base64Url.length(86),
+    appAssertion: z.string().max(16_384).optional(),
+  })
+  .strict();
+export type AgeChallengeBody = z.infer<typeof AgeChallengeBody>;
+
+export const AgeChallengeResponse = z
+  .object({
+    challenge: AgeChallenge,
+    minAge: z.literal(AGE_MIN),
+    network: z.enum(['testnet', 'mainnet']),
+    upper: z.string().regex(/^\d{8}$/),
+    /** The request the prover answers. It carries the same challenge it is minted under. */
+    request: AgeProofRequest,
+    expiresAt: z.iso.datetime(),
+  })
+  .strict();
+export type AgeChallengeResponse = z.infer<typeof AgeChallengeResponse>;
+
+/** The body that hands back a presentation for a challenge this build minted. */
+export const AgeVerifyBody = z
+  .object({
+    accountId: NearAccountId,
+    timestamp: z.number().int().nonnegative(),
+    /** base64url ed25519 (64 bytes) over ageVerifyMessage(). */
+    signature: Base64Url.length(86),
+    challenge: AgeChallenge,
+    presentation: AgePresentation,
+    appAssertion: z.string().max(16_384).optional(),
+  })
+  .strict();
+export type AgeVerifyBody = z.infer<typeof AgeVerifyBody>;
+
+export const AgeVerifyResponse = z
+  .object({
+    ok: z.literal(true),
+    minAge: z.literal(AGE_MIN),
+    /** The range the accepted proof covered, verbatim: lower..upper, YYYYMMDD. */
+    range: z
+      .object({ lower: z.string().regex(/^\d{8}$/), upper: z.string().regex(/^\d{8}$/) })
+      .strict(),
+    /** When this verification stops standing. Past it the payment gate refuses again. */
+    validUntil: z.iso.datetime(),
+  })
+  .strict();
+export type AgeVerifyResponse = z.infer<typeof AgeVerifyResponse>;
+
+/** The message the enrolled device signs to ask for a challenge. */
+export function ageChallengeMessage(accountId: string, did: string, timestampSec: number): string {
+  return `penny-age:challenge:v1:${accountId}:${did}:${timestampSec}`;
+}
+
+/** The message the enrolled device signs to hand back a presentation. */
+export function ageVerifyMessage(
+  accountId: string,
+  challenge: string,
+  timestampSec: number,
+): string {
+  return `penny-age:verify:v1:${accountId}:${challenge}:${timestampSec}`;
+}

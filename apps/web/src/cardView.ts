@@ -59,6 +59,7 @@ const STYLE: Record<string, { color: string; tag: string }> = {
   guard_block: { color: '#FC5855', tag: '■ BLOCKED' },
   checkin: { color: '#8FE4CC', tag: '◎ THIS WEEK' },
   write: { color: '#8B8CF0', tag: '✎ WRITE' },
+  pay_agent: { color: '#4FD57F', tag: '→ PAY AGENT' },
   new_bot: { color: '#E8C766', tag: '✳ NEW BOT' },
   reminder: { color: '#8FE4CC', tag: '◷ REMINDER' },
   email_draft: { color: '#8B8CF0', tag: '✉ DRAFT' },
@@ -92,6 +93,8 @@ export function settledFor(type: string): string {
       return 'Sent';
     case 'new_bot':
       return 'Created';
+    case 'pay_agent':
+      return 'Paid';
     case 'unfreeze':
       return 'Unfrozen';
     case 'connect':

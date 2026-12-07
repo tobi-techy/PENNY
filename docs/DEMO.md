@@ -126,34 +126,34 @@ Expected, on screen and in the record. `[hh:mm:ss]` is the script's own timestam
 
 ```
 [hh:mm:ss] HTTP 200
-[hh:mm:ss] settled: yes tx d46d701a352034c9ce6c0c094357b313ac185a605d694b8bb50130876508f837
-[hh:mm:ss] receipt: payer cost 0, fee 5373126 paid by 3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9
+[hh:mm:ss] settled: yes tx 2367dc9e3b49770a788fb25a8760e178a49087c0474f835474c32f58565c680d
+[hh:mm:ss] receipt: payer cost 0, fee 6649716 paid by 395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1
 { "reviewer": "Guard", "verdict": "caution", ..., "settledIn": "CCD on Concordium testnet" }
 ```
 
-The hash line is the gate. The receipt line puts the sponsored-transaction claim on screen without leaving the terminal: the payer was charged `0`, the fee was `5,373,126` atomic, and a different account paid it. Then open `https://ccdexplorer.io/testnet/transaction/<hash>` and hold on the confirmed transaction.
+The hash line is the gate. The receipt line puts the sponsored-transaction claim on screen without leaving the terminal: the payer was charged `0`, the fee was `6,649,716` atomic, and a different account paid it. Then open `https://ccdexplorer.io/testnet/transaction/<hash>` and hold on the confirmed transaction.
 
 Say, over the terminal: *"Penny saw a 402, signed a sponsored transfer, and never held CCD for gas — the facilitator paid the fee. 0.5 CCD settled on testnet, and the hash is public."*
 
 Then, and only if this is the version you filmed: *"The card in the thread is the wrapper. This script is the payment, and the press runs this script."*
 
-**What Beat 4 needs.** x402 rule 9 requires the sponsor to be neither payer nor payee, so three distinct accounts, all under the identity issued on 28 November:
+**What Beat 4 needs.** x402 rule 9 requires the sponsor to be neither payer nor payee, so three distinct accounts, all under the identity re-provisioned on 7 December (the earlier identity, `3YYM…` / `4Nmi…` / `3dYGZ…`, is what the dated November runs above used and what their hashes settle against):
 
 | Role | Account | How the run names it |
 | --- | --- | --- |
-| Sponsor (pays the fee, never the price) | `3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9` — credential 0 | `PENNY_X402_SPONSOR` on the facilitator; it signs with credential 0 |
-| Payer (holds and pays the 0.5 CCD) | `4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe` — credential 1, owner of buyer agent token 1560 | `X402_PAYER_CREDENTIAL=1` for the engine, `PENNY_X402_PAYER_CREDENTIAL=1` for the script; the address comes from `config/concordium-testnet-accounts.json` |
+| Sponsor (pays the fee, never the price) | `395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1` — credential 0 | `PENNY_X402_SPONSOR` on the facilitator; it signs with credential 0 |
+| Payer (holds and pays the 0.5 CCD) | `4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH` — credential 1, owner of buyer agent token 1959 | `X402_PAYER_CREDENTIAL=1` for the engine, `PENNY_X402_PAYER_CREDENTIAL=1` for the script; the address comes from `config/concordium-testnet-accounts.json` |
 | Payee (receives the 0.5 CCD) | `3ewJGpdgo6NcDt36tmhnakMv9YB1qBQNPQBAinEJy9T1dpujfT` — Guard's registry wallet | the token's on-chain `agentWallet` |
-| Control (Beat 3's refusal) | `3dYGZ9TRALDxmeY9S7VqPFkQyyNY2VsurDgTYMpvSoVTXc56iA` — credential 2, deliberately unbadged | `PENNY_X402_PAYER_CREDENTIAL=2` |
+| Control (Beat 3's refusal) | `39s2f3garitZKJGA4TW4m16ouuLMgJmmMECWUxweKJFGD47PkG` — credential 2, deliberately unbadged | `PENNY_X402_PAYER_CREDENTIAL=2` |
 
-The three roles of the payment are three different accounts: sponsor `3YYM…`, payer `4Nmi…`, payee `3ewJ…`. The payee is Guard's own owner account, which is what makes the badge gate one-directional — the seller checks the buyer — and also what a judge means when he asks whether this is two-party trade. It is not. Say so if asked rather than being caught by it.
+The three roles of the payment are three different accounts: sponsor `395Wgi…`, payer `4pdTMh…`, payee `3ewJ…`. The public seller is already deployed, so no local seller is needed for the take: set `X402_SERVICE_URL=https://penny-x402-seller.fly.dev/guard/review`, and the press pays against the same publicly reachable endpoint a judge can `curl`. The payee is Guard's own owner account, which is what makes the badge gate one-directional — the seller checks the buyer — and also what a judge means when he asks whether this is two-party trade. It is not. Say so if asked rather than being caught by it.
 
 **Three processes, two naming schemes.** The engine reads `X402_*`; the Node services read `PENNY_X402_*`; `apps/engine/src/x402/payer.ts` translates across the boundary and hands the child nothing else.
 
 ```bash
 # terminal 1 — facilitator signs as credential 0, which is the sponsor
 PENNY_CONCORDIUM_SEED=/path/to/identity-seed.txt \
-PENNY_X402_SPONSOR=3YYMAmbzDzT9MwjcUrB4SV1wDdRP9GWZPqYC6WfiwgTLFUcAv9 \
+PENNY_X402_SPONSOR=395WgiTqnaEK5pYJnCD3Sk2XSvJBpMnEb2qRmKRdfKTwYnBBr1 \
 node --dns-result-order=ipv4first src/facilitator.mjs
 
 # terminal 2 — seller
@@ -164,13 +164,13 @@ cd apps/engine && \
 X402_PAY=1 DRY_RUN=0 X402_QUOTE=on \
 CONCORDIUM_VERIFY=on CONCORDIUM_NETWORK=testnet \
 X402_PAYER_SEED_PATH=/path/to/identity-seed.txt \
-X402_PAYER_ACCOUNT=4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe \
+X402_PAYER_ACCOUNT=4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH \
 X402_PAYER_CREDENTIAL=1 \
 X402_MAX_CCD=1 \
 bun src/main.ts
 ```
 
-`X402_QUOTE=on` is what builds the quote client the card comes from (`apps/engine/src/main.ts`); it defaults to `off`, and with it off the engine answers "i can't read another agent's price on this engine: it isn't set up." and draws no card, so there is no Approve and pay button to press. `X402_SERVICE_URL` defaults to `http://localhost:4020/guard/review`, which is where terminal 2's seller listens, so leave it unset unless the seller is on another port. For the fallback take, terminal 3 is the `pay.mjs` command above instead, and the engine only needs `CONCORDIUM_VERIFY=on`.
+`X402_QUOTE=on` is what builds the quote client the card comes from (`apps/engine/src/main.ts`); it defaults to `off`, and with it off the engine answers "i can't read another agent's price on this engine: it isn't set up." and draws no card, so there is no Approve and pay button to press. `X402_SERVICE_URL` defaults to `http://localhost:4020/guard/review`, which is where terminal 2's seller listens; point it at `https://penny-x402-seller.fly.dev/guard/review` to press against the deployed seller and skip terminal 2. For the fallback take, terminal 3 is the `pay.mjs` command above instead, and the engine only needs `CONCORDIUM_VERIFY=on`.
 
 `X402_MAX_CCD` is not optional: its default is `0.05` and the press refuses a 0.5 CCD price against it, by design. Do not leave `PENNY_X402_SPONSOR` to its default either: the default is the registry owner account `3ewJGpdg…`, which has no key in the identity seed, and `services/x402/src/facilitator.mjs:69-72` throws `sponsor … is not the account credential 0 controls (…)` at startup. That startup error is the intended behaviour — it fails before the payer commits rather than after, unlike the invalid-signature failure that used to land at verify.
 
@@ -202,7 +202,7 @@ Nothing in this list happens for the first time on camera.
 4. **Seller.** `cd services/x402 && node --dns-result-order=ipv4first src/server.mjs` — logs `payTo …`, `price 500000 (atomic CCD)`, `network`, `facilitator http://localhost:4021`.
 5. **Everything remote still answers.** Fetch the four passport pages, the four card files and the four badge checks, and confirm each card's `sha256sum` still equals its pin in `config/concordium-agents.json`. Do not read a status code as the check: CCDExplorer and CCDScan both answer `200` for a transaction hash that does not exist. CCDExplorer's page body does separate the two — a real hash shows sender, block height and the contract function, a fake one says "Can't find the transaction" — while CCDScan renders in the browser and shows nothing in a plain fetch. A dead link on camera is worse than a dropped beat.
 6. **Penny with `CONCORDIUM_VERIFY=on` and the press settings** — restart after changing them, then run Beat 2's message once to confirm the wording. For the press take, the tree must be `droid/add-concordium` at `cb53766` or later — that is the commit the 29 November press settled from, and it carries PR #39 (`services/x402/test/payer-credential.mjs`):  `apps/engine/src/x402/payer.ts` hands the index to the script and `services/x402/src/shared.mjs` derives the key at it, so `git log --oneline` should show PR #37's `8e38d80`, the commit that forwards the credential instead of pinning it to `0`. Confirm `X402_PAY=1`, `DRY_RUN=0`, `X402_QUOTE=on`, `X402_MAX_CCD=1`, `X402_PAYER_ACCOUNT=4NmiXhDn…FFFe`, `X402_PAYER_CREDENTIAL=1` and `X402_PAYER_SEED_PATH` at the identity seed; a press with any of them wrong refuses and names the setting rather than paying.
-7. **A funded, badged payer.** Open `4NmiXhDn…FFFe` on CCDScan and confirm the balance covers 0.5 CCD — do not film an unfunded account and do not take a provisioning report's word for the balance. Then run the registry's `check_account_badges` for that account — live, because the evidence file records the two payments and the refusal, not this read; call the registry MCP with `tools/call check_account_badges {"owner_account": "4NmiXhDnSanFmuXfdgPKKuwHnYCMMXY25cEznJnF6TjEbTFFFe", "network": "testnet"}` — and confirm `agent_count: 1`, `summary: { valid: 1, invalid: 0 }` and `badge_valid: true`. Confirm the facilitator's sponsor is `3YYMAmbz…`, not the owner account, and that the seed in `PENNY_CONCORDIUM_SEED` derives both credential 0 and credential 1 of the same identity. The payer's 0.5 CCD and the sponsor's fee come out of that one seed; nothing else needs funding. Also confirm the buyer card's pinned URL still answers: `https://raw.githubusercontent.com/tobi-techy/penny/x402-settlement-proof/agents/buyer/agent-card.json`. The chain holds that pin and the registry re-fetches the URL on every check, and only a new `setAgentURI` from the owner changes it, so if the branch is gone the badge turns invalid on the next read until someone re-pins — and it would do it on the day, not on camera.
+7. **A funded, badged payer.** Open `4pdTMhHL…oyBqH` on CCDScan and confirm the balance covers 0.5 CCD — do not film an unfunded account and do not take a provisioning report's word for the balance. Then run the registry's `check_account_badges` for that account — live, because the evidence file records the two payments and the refusal, not this read; call the registry MCP with `tools/call check_account_badges {"owner_account": "4pdTMhHLQfNy5Er5eV21i5FjaYFbeGm3ST2cSd24LHbRXoyBqH", "network": "testnet"}` — and confirm `agent_count: 1`, `summary: { valid: 1, invalid: 0 }` and `badge_valid: true`. Confirm the facilitator's sponsor is `3YYMAmbz…`, not the owner account, and that the seed in `PENNY_CONCORDIUM_SEED` derives both credential 0 and credential 1 of the same identity. The payer's 0.5 CCD and the sponsor's fee come out of that one seed; nothing else needs funding. Also confirm the buyer card's pinned URL still answers: `https://raw.githubusercontent.com/tobi-techy/penny/x402-settlement-proof/agents/buyer/agent-card.json`. The chain holds that pin and the registry re-fetches the URL on every check, and only a new `setAgentURI` from the owner changes it, so if the branch is gone the badge turns invalid on the next read until someone re-pins — and it would do it on the day, not on camera.
 8. **Two dry runs, end to end, timed.** Run one: all six beats, stopwatch, note where you ran long. Run two: identical to the take, in the same window and the same tab order.
 
 ## Recording recipe
